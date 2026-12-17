@@ -10,6 +10,7 @@
   var A = window.FaceGateAuth;
   var session = A.requireSession();     // sends back to login if not signed in
   if (!session) return;
+  A.watchFirebase();                    // and Firebase has the last word on it
 
   var S = window.FaceGateStore;
   var store = new S.LocalStore(session.accountId, session.accountName);
