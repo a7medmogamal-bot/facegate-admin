@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#07080A">
+<title>FaceGate — لوحة المستر</title>
+<link rel="icon" href="assets/icons/icon-192.png">
+<link rel="stylesheet" href="assets/css/fonts.css">
+<link rel="stylesheet" href="assets/css/admin.css">
+</head>
+<body>
+
+<div class="app">
+
+  <aside class="side">
+    <div class="brand">
+      <span>
+        <b>FaceGate</b>
+        <em>لوحة المستر</em>
+      </span>
+    </div>
+
+    <nav class="nav" id="nav">
+      <button type="button" data-view="overview" aria-current="true">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-3H4zM14 7h6V4h-6z"></path></svg>
+        نظرة عامة
+      </button>
+      <button type="button" data-view="students">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="9" cy="8" r="3.2"></circle><path d="M3 20c.8-3.2 3.2-4.8 6-4.8s5.2 1.6 6 4.8M17 5.5a3 3 0 0 1 0 5.6M18.5 20c-.2-1.6-.7-2.9-1.6-3.8"></path></svg>
+        الطلاب
+      </button>
+      <button type="button" data-view="attendance">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="5" width="17" height="15" rx="3"></rect><path d="M3.5 10h17M8 3.5v3M16 3.5v3M9 14.5l2 2 4-4"></path></svg>
+        الحضور
+      </button>
+      <button type="button" data-view="schedule">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"></path><circle cx="18.5" cy="17" r="2"></circle></svg>
+        الجدول
+      </button>
+      <button type="button" data-view="money">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="6" width="18" height="12" rx="3"></rect><circle cx="12" cy="12" r="2.4"></circle></svg>
+        الفلوس
+      </button>
+      <button type="button" data-view="alerts">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 4a5 5 0 0 0-5 5v3.5L5.5 16h13L17 12.5V9a5 5 0 0 0-5-5zM10 19a2 2 0 0 0 4 0"></path></svg>
+        دخلاء
+        <span class="pill" id="alertCount" hidden>0</span>
+      </button>
+
+    </nav>
+
+    <div class="me">
+      <b id="meName">—</b>
+      <span id="meMail">—</span>
+      <button type="button" id="backupBtn" class="me-btn">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M8 11l4 4 4-4"></path><path d="M5 18h14"></path></svg>
+        نسخة احتياطية
+      </button>
+      <button type="button" id="restoreBtn" class="me-btn">استرجاع من نسخة</button>
+      <input id="restoreFile" type="file" accept="application/json,.json" hidden>
+      <button type="button" id="signOut">تسجيل خروج</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="top">
+      <div>
+        <h1 id="viewTitle">نظرة عامة</h1>
+        <p id="viewSub">—</p>
+      </div>
+      <div class="tools">
+        <span class="sync" id="syncDot" data-mode="off" title="حالة الحفظ على Firebase">
+          <i></i><b id="syncText">على الجهاز</b>
+        </span>
+        <div class="month">
+          <button type="button" id="prevMonth" aria-label="الشهر اللي فات">›</button>
+          <b id="monthLabel">—</b>
+          <button type="button" id="nextMonth" aria-label="الشهر الجاي">‹</button>
+        </div>
+        <label class="search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"></circle><path d="M16 16l4 4"></path></svg>
+          <input id="search" type="search" placeholder="اسم الطالب أو الكود" autocomplete="off">
+        </label>
+        <button class="btn primary" id="addBtn" type="button">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
+          إضافة طالب
+        </button>
+      </div>
+    </header>
+
+    <div class="views">
+      <section class="view" data-view="overview" data-on="1">
+        <div class="kiosk-diag" id="kioskDiag" hidden></div>
+        <div class="closeout" id="closeOut"></div>
+        <div class="stats" id="ovStats"></div>
+        <div class="two">
+          <div class="panel">
+            <div class="panel-h"><b>غايبين النهاردة</b><span id="ovAbsentN">—</span></div>
+            <div id="ovAbsent"></div>
+          </div>
+          <div class="panel">
+            <div class="panel-h"><b>عليهم فلوس</b><span id="ovOwesN">—</span></div>
+            <div id="ovOwes"></div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-h"><b>حاضر النهاردة</b><span id="ovTodayDate">—</span></div>
+          <div id="ovToday"></div>
+        </div>
+        <div class="panel" id="ovDropPanel" hidden>
+          <div class="panel-h"><b>حضور نزل</b><span>مقارنة بالشهر اللي فات</span></div>
+          <div id="ovDrop"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-h"><b>مستني قرارك</b><span id="ovAlertsCount">—</span></div>
+          <div id="ovAlerts"></div>
+        </div>
+      </section>
+
+      <section class="view" data-view="students">
+        <div class="warnbox" id="stDupes" hidden></div>
+        <div class="chips" id="stChips"></div>
+        <div class="panel">
+          <div class="panel-h">
+            <b>الطلاب</b>
+            <span id="stCount">—</span>
+          </div>
+          <div id="stTable"></div>
+        </div>
+      </section>
+
+      <section class="view" data-view="attendance">
+        <div class="panel">
+          <div class="panel-h">
+            <b>حضور الشهر</b>
+            <div style="display:flex;gap:7px;align-items:center">
+              <span id="atSum">—</span>
+              <button class="btn sm ghost" id="exportAtt" type="button">تصدير إكسل</button>
+            </div>
+          </div>
+          <div class="grid-wrap" id="atGrid"></div>
+        </div>
+      </section>
+
+      <section class="view" data-view="schedule">
+        <div class="panel">
+          <div class="panel-h">
+            <b>حصة لكل يوم</b>
+            <div style="display:flex;gap:7px;align-items:center">
+              <button class="btn sm ghost" id="wkPrev" type="button">الأسبوع اللي فات</button>
+              <span id="wkLabel">—</span>
+              <button class="btn sm ghost" id="wkNext" type="button">الأسبوع الجاي</button>
+            </div>
+          </div>
+          <div class="sx-add">
+            <select id="sxGroup" class="inp"></select>
+            <select id="sxDate" class="inp"></select>
+            <select id="sxTime" class="inp"></select>
+            <button class="btn sm primary" id="sxAdd" type="button">ضيف حصة</button>
+          </div>
+          <div class="week" id="wkGrid"></div>
+          <p class="hint" style="padding:0 16px 14px">كل حصة لوحدها: تلغيها أو تأجلها أو تضيف حصة زيادة، والمواعيد الأصلية بتفضل زي ما هي.</p>
+        </div>
+
+        <div class="panel">
+          <div class="panel-h"><b>المجموعات</b><span id="grCount">—</span></div>
+          <div id="grList"></div>
+          <div class="gr-form">
+            <input class="inp" id="grName" placeholder="اسم المجموعة" autocomplete="off">
+            <div class="gr-days" id="grDays"></div>
+            <select class="inp" id="grTime"></select>
+            <button class="btn sm primary" id="grSave" type="button">حفظ المجموعة</button>
+            <button class="btn sm ghost" id="grClear" type="button">جديد</button>
+            <input type="hidden" id="grId">
+          </div>
+        </div>
+      </section>
+
+      <section class="view" data-view="money">
+        <div class="stats" id="moStats"></div>
+        <div class="panel">
+          <div class="panel-h">
+            <b>فلوس الشهر</b>
+            <div style="display:flex;gap:7px;align-items:center">
+              <span id="moSum">—</span>
+              <button class="btn sm ghost" id="exportMoney" type="button">تصدير إكسل</button>
+            </div>
+          </div>
+          <div id="moTable"></div>
+        </div>
+      </section>
+
+      <section class="view" data-view="alerts">
+        <div class="panel fit">
+          <div class="panel-h"><b>مستنيين قرارك</b><span id="alSum">—</span></div>
+          <div id="alList"></div>
+        </div>
+      </section>
+
+    </div>
+  </main>
+</div>
+
+<!-- student record -->
+<div class="sheet-wrap" id="sheetWrap" hidden>
+  <aside class="sheet" id="sheet" role="dialog" aria-modal="true"></aside>
+</div>
+
+<!-- what is about to change, before it changes -->
+<div class="cf-wrap" id="cfWrap" hidden>
+  <div class="cf" role="dialog" aria-modal="true" aria-labelledby="cfTitle">
+    <h3 id="cfTitle">—</h3>
+    <p class="cf-sub" id="cfSub"></p>
+    <div class="cf-rows" id="cfRows"></div>
+    <p class="cf-note" id="cfNote" hidden></p>
+    <div class="cf-acts">
+      <button class="btn primary" id="cfOk" type="button">أيوه، اعملها</button>
+      <button class="btn ghost" id="cfNo" type="button">إلغاء</button>
+    </div>
+  </div>
+</div>
+
+<!-- add / edit student -->
+<div class="modal-wrap" id="modalWrap" hidden>
+  <div class="modal" id="modal" role="dialog" aria-modal="true"></div>
+</div>
+
+<p class="toast" id="toast" hidden></p>
+
+<!-- notification: something is already waiting in the strangers page -->
+<div class="popup" id="popup" hidden></div>
+
+<script src="assets/js/env.js"></script>
+<script src="assets/js/config.js"></script>
+<script src="assets/vendor/firebase/firebase-app-compat.js"></script>
+  <script src="assets/vendor/firebase/firebase-auth-compat.js"></script>
+  <script src="assets/js/auth.js"></script>
+<script src="assets/js/store.js"></script>
+<script src="assets/js/store-sync.js"></script>
+<script src="assets/js/photos.js"></script>
+<script src="assets/js/vendor/qrcode.js"></script>
+<script src="assets/js/insights.js"></script>
+<script src="assets/js/admin.js"></script>
+</body>
+</html>
