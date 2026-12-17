@@ -31,44 +31,15 @@
       endpoint: (emu && emu.firestore) || ''
     });
   }
-  /* The face engine belongs to the kiosk. The admin project is built without
-     it, so every use here is optional: without it the dashboard still reads,
-     writes, counts and prints, and the face itself is enrolled at the camera.
-     Nothing on this page may throw because the engine is absent. */
-  var face = window.FaceGateFace || null;
-  var hasEngine = !!(face && face.enrol && face.rebuild);
-  function rebuildFaces() {
-    if (!hasEngine) return;
-    try { face.rebuild(store.listStudents()); }
-    catch (e) { console.warn('FaceGate admin index:', e && e.message); }
-  }
-
-  /* The engine is 17 MB of runtime and models, and this dashboard does not need
-     a byte of it to show a roll call. Nothing here prefetches it, warms it on
-     idle or pulls it with the page: it is fetched the moment the teacher asks
-     to enrol a face, and not before. */
-  var ENGINE_SRC = ['assets/vendor/ort/ort.min.js', 'assets/js/face-engine.js'];
-  var enginePromise = null;
-  function loadEngine() {
-    if (hasEngine) return Promise.resolve(face);
-    if (enginePromise) return enginePromise;
-    enginePromise = new Promise(function (resolve, reject) {
-      var i = 0;
-      (function next() {
-        if (i >= ENGINE_SRC.length) {
-          face = window.FaceGateFace || null;
-          hasEngine = !!(face && face.enrol && face.rebuild);
-          return hasEngine ? resolve(face) : reject(new Error('engine did not register'));
-        }
-        var s = document.createElement('script');
-        s.src = ENGINE_SRC[i++];
-        s.onload = next;
-        s.onerror = function () { reject(new Error('failed to load ' + s.src)); };
-        document.head.appendChild(s);
-      })();
-    }).catch(function (e) { enginePromise = null; throw e; });
-    return enginePromise;
-  }
+  /* The face engine is the kiosk's and only the kiosk's. This project is built
+     without it: no engine, no models, no camera, and no way to take a face
+     here. A face is taken on the camera screen by the student, and the only
+     thing this page needs from that world is the distance scale, so the two
+     numbers it uses are written down here. The scale is the engine's: 0 is the
+     same face, 2 is opposite, a stranger sits near 1.35. */
+  var FACE_THRESHOLD = 1.12;                 // must equal face-engine.js matchThreshold
+  var SAME_FACE = 0.89;                      // duplicateThreshold: one face, two names
+  var SAME_ALERT = FACE_THRESHOLD * 0.85;    // two sightings of one stranger
   var IN = window.FaceGateInsights;
 
   var $ = function (s) { return document.querySelector(s); };
@@ -479,7 +450,7 @@
 
   function renderStudents() {
     var list = filtered();
-    var dupes = IN.duplicates(store, (face && face.duplicateThreshold) || null);
+    var dupes = IN.duplicates(store, SAME_FACE);
 
     /* A student whose face was skipped at the door is a stranger to the camera
        for ever, and his own page is the last place a teacher with two hundred
@@ -906,12 +877,9 @@
      queue is grouped by the face itself: alerts whose face numbers are close
      are the same person, and the card carries the first time, the last time
      and how many times in total. */
-  /* Grouping uses the engine's scale, a little tighter than the recognition
-     threshold: two alerts within this are the same person. */
-  function sameFaceLimit() {
-    var t = window.FaceGateFace && window.FaceGateFace.threshold;
-    return t ? t * 0.85 : 0.45;
-  }
+  /* Grouping uses the same scale as recognition, a little tighter than it: two
+     alerts within this are the same person. */
+  function sameFaceLimit() { return SAME_ALERT; }
 
   function faceGap(a, b) {
     if (!a || !b || a.length !== b.length) return 1;
@@ -1193,7 +1161,6 @@
         tone: 'danger',
         run: function () {
           store.removeStudent(s.id);
-          rebuildFaces();
           closeSheet();
           render();
           toast('اتحذف ' + s.name);
@@ -1221,12 +1188,7 @@
   /* ---------------- add / edit ---------------- */
 
   var modalWrap = $('#modalWrap');
-  var cam = null;         // {stream, video}
-  var shots = [];         // descriptors captured for this enrolment
-  var modalEditing = false;  // is the open dialog editing an existing student
-  var lastSpread = null;     // how much of the head's range the five frames cover
-
-  var pending = null;     // {alertId, descriptor} when enrolling from a notification
+  var pending = null;     // {alertId} when the sheet is opened from a notification
 
   /* ---------------- saying what will change ----------------
      A dialog that says «متأكد؟» gets dismissed without reading, so it protects
@@ -1283,14 +1245,12 @@
 
   function openModal(id, opts) {
     var s = id ? store.studentById(id) : null;
-    shots = [];
-    modalEditing = s != null;
     pending = opts || null;
     $('#modal').innerHTML =
       '<div class="mhead">' +
       '<h2>' + (s ? 'تعديل بيانات الطالب' : 'طالب جديد') + '</h2>' +
       '<p class="sub">' + (s ? 'الكود ' + esc(s.code) + ' بيفضل زي ما هو.' :
-        'الكود بيتولد لوحده. والصورة بتتحفظ كأرقام على الجهاز، مش كصورة.') + '</p>' +
+        'الكود بيتولد لوحده.') + '</p>' +
       '</div>' +
 
       '<div class="mbody">' +
@@ -1324,95 +1284,33 @@
       '</div>' +
 
       '<p class="sec-t">وش الطالب</p>' +
-      /* The camera sits here from the start, but nothing is fetched and no
-         camera is opened until the teacher asks for it. */
-      '<div class="cam" id="cam" data-idle="' + (hasEngine ? '0' : '1') + '">' +
-        '<video id="camV" playsinline muted autoplay></video>' +
-        '<span class="cap" id="camCap">' +
-          (hasEngine ? 'بنجهز الكاميرا…' : 'الكاميرا هتفتح لما تدوس «سجّل الوش».') +
-        '</span>' +
-        (hasEngine ? '' : '<button class="btn sm primary cam-go" id="camGo" type="button">سجّل الوش من هنا</button>') +
-      '</div>' +
-      /* empty slots carry no digit: a number in an empty box reads as a count
-         that has already started. Only the frames that landed are numbered. */
-      '<div class="shots" id="shots">' +
-        '<div class="s"></div><div class="s"></div><div class="s"></div>' +
-        '<div class="s"></div><div class="s"></div>' +
-      '</div>' +
-      '<p class="sec-t" id="enrolNote">' +
-        (s ? 'لو مش عايز تغيّر الوش، سيب الكاميرا ومتكملش.' : 'خلّي وشه في النص، والإضاءة قدامه.') +
-      '</p>' +
-      '<div class="noengine" id="noEngine" hidden></div>' +
+      /* One line, in the place the camera used to be, and nothing else: the
+         face is not taken here any more, and a button for it would promise
+         something this project cannot do. */
+      '<p class="face-where" id="faceWhere">' + faceWhereText(s) + '</p>' +
 
       '</div>' +                                   // .mbody: everything except the actions scrolls
       '<div class="modal-foot">' +
         '<button class="btn ghost" id="cancelBtn" type="button">إلغاء</button>' +
-        '<button class="btn primary" id="saveBtn" type="button">' + (s ? 'حفظ' : 'حفظ وتسجيل الوش') + '</button>' +
+        '<button class="btn primary" id="saveBtn" type="button">حفظ</button>' +
       '</div>';
 
     lastOpenAt = Date.now();
     modalWrap.hidden = false;
-    if (pending && pending.descriptor) {
-      var noteEl = $('#enrolNote');
-      if (noteEl) noteEl.textContent = 'الوش اللي الكاميرا شافته محفوظ. تقدر تحفظ على طول، أو تصوّره تاني من هنا.';
-      var al = store.db.alerts.filter(function (a) { return a.id === pending.alertId; })[0];
-      var first = $$('#shots .s')[0];
-      if (al && al.photo && first) {
-        var ph = document.createElement('img');
-        ph.src = al.photo;
-        first.innerHTML = '';
-        first.appendChild(ph);
-        first.style.borderStyle = 'solid';
-      }
-    }
     $('#cancelBtn').addEventListener('click', closeModal);
     $('#saveBtn').addEventListener('click', function () { save(id); });
-    if (hasEngine) startCam(s != null);
-    var go = $('#camGo');
-    if (go) go.addEventListener('click', function () { goEnrol(s != null, go); });
   }
 
-  /* The one moment the engine is fetched: a teacher pressing the button that
-     says he wants to take the student's face. While it comes down the wire the
-     sheet says it is preparing, so it never looks dead. */
-  function goEnrol(editing, btn) {
-    var cap = $('#camCap');
-    if (btn) { btn.disabled = true; btn.textContent = 'بنجهز الكاميرا…'; }
-    if (cap) cap.textContent = 'بنحمّل محرك التعرف… أول مرة بس، وبعدها بيبقى محفوظ على الجهاز.';
-    loadEngine().then(function () {
-      var camEl = $('#cam');
-      if (camEl) camEl.dataset.idle = '0';
-      if (btn) btn.remove();
-      startCam(editing);
-    }).catch(function (e) {
-      console.warn('FaceGate admin engine:', e && e.message);
-      engineUnavailable();
-    });
-  }
-
-  /* No engine: say where the face is taken instead, in the place the camera
-     was, and keep the rest of the sheet working. */
-  function engineUnavailable() {
-    var camEl = $('#cam');
-    if (camEl) camEl.remove();
-    var slots = $('#shots');
-    if (slots) slots.remove();
-    var box = $('#noEngine');
-    if (box) {
-      box.hidden = false;
-      box.innerHTML = '<b>الوش بيتسجل من شاشة الكاميرا</b>' +
-        '<p>محرك التعرف مش اتحمّل على الجهاز ده. سجّل وشه من الكاميرا: افتح شاشة الكاميرا، ' +
-        'دوس على الترس، واختار «سجّل طالب». ولو الوش جه في بلاغ دخيل، تقدر تسجّله من البلاغ على طول.</p>';
+  /* Where a face gets taken, said once, in the sheet's own voice. */
+  function faceWhereText(s) {
+    if (s && ((s.descriptors && s.descriptors.length) || s.descriptor)) {
+      return 'وشه متسجل على الكاميرا. ولو عايز تغيّره، بيتغيّر من شاشة الكاميرا كمان.';
     }
-    var note = $('#enrolNote');
-    if (note) note.textContent = 'البيانات بتتحفظ من هنا، والوش بيتسجل من الكاميرا.';
-    var save = $('#saveBtn');
-    if (save) save.textContent = 'حفظ';
+    return 'وشه بيتسجل من شاشة الكاميرا. هنا بتكتب بياناته، وبس.';
   }
 
   function closeModal() {
     modalWrap.hidden = true;
-    stopCam();
     pending = null;
   }
 
@@ -1420,185 +1318,18 @@
     if (e.target === modalWrap && !justOpened()) closeModal();
   });
 
-  function stopCam() {
-    if (cam && cam.stream) {
-      cam.stream.getTracks().forEach(function (t) { t.stop(); });
-    }
-    cam = null;
-  }
-
-  function startCam(editing) {
-    var video = $('#camV');
-    var cap = $('#camCap');
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      cap.textContent = 'المتصفح مش بيسمح بالكاميرا هنا.';
-      return;
-    }
-    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 1280, height: 960 }, audio: false })
-      .then(function (stream) {
-        cam = { stream: stream, video: video };
-        video.srcObject = stream;
-        video.play().catch(function () {});
-        cap.textContent = 'بنجهز التعرف…';
-        return face.load();
-      })
-      .then(function () {
-        cap.textContent = editing
-          ? 'بتصوّر من جديد؟ بناخد ٣ صور ونستبدل القديمة.'
-          : 'استنى ثانية، بناخد ٣ صور…';
-        return captureShots();
-      })
-      .catch(function (e) {
-        console.warn('FaceGate admin camera:', e && (e.name + ': ' + e.message));
-        cap.textContent = 'الكاميرا مش شغالة: ' + (e && e.name === 'NotAllowedError'
-          ? 'الصلاحية مرفوضة.' : 'جرّب من متصفح تاني.');
-      });
-  }
-
-  /* What the engine's refusal reasons mean to the person standing there. */
-  var WHY_AR = {
-    'no face': 'مفيش وش في الكادر',
-    'blurred': 'الصورة مهزوزة',
-    'too dark': 'الإضاءة قليلة',
-    'too bright': 'الإضاءة زيادة',
-    'glare': 'في لمعة على الوش',
-    'turn your head to the camera': 'لف وشك ناحية الكاميرا',
-    'come closer': 'قرّب من الكاميرا'
-  };
-  function whyAr(w) { return WHY_AR[w] || w; }
-
-  /* Five good frames that are actually different from each other, or a refusal
-     that says why. The engine grades each frame on blur, size, light and pose;
-     this loop adds the one thing a grader of single frames cannot see: whether
-     the frames are the same shot twice. Five copies of one pose give the
-     matcher no more coverage than one, so a near-duplicate is refused and the
-     student is asked for a small turn of the head instead. */
-  var SHOTS_WANT = 5;
-
-  /* The gate is the engine's and only the engine's: it refuses a frame that
-     repeats a pose it already kept, and says 'move' when it does. One rule, one
-     number, one instruction for the teacher. */
-  function poseSpreadText(spread) {
-    if (typeof spread !== 'number') return '';
-    if (spread < 0.12) return 'زوايا قليلة (' + spread.toFixed(2) + ')';
-    if (spread < 0.3) return 'زوايا متوسطة (' + spread.toFixed(2) + ')';
-    return 'زوايا كويسة (' + spread.toFixed(2) + ')';
-  }
-
-  function paintSlot(i, url) {
-    var slot = $$('#shots .s')[i];
-    if (!slot || !url) return;
-    var img = document.createElement('img');
-    img.src = url;
-    slot.innerHTML = '';
-    slot.appendChild(img);
-    slot.style.borderStyle = 'solid';
-    // the number is the order the frame landed in, so a half-filled row reads
-    // as "one, two, three" and not as a countdown from five
-    slot.setAttribute('data-n', String(i + 1));
-  }
-
-  function captureShots() {
-    var video = $('#camV');
-    var cap = $('#camCap');
-    var note = $('#enrolNote');
-    // the engine samples the live camera as it goes, so the frames it grades are
-    // the frames the student is actually making
-    var inputs = new Array(110).fill(video);
-
-    note.textContent = 'بناخد 5 صور. خلّيه يلف وشه شوية بين الصورة والتانية.';
-    cap.textContent = 'بناخد صور…';
-
-    /* The five pictures are for the teacher's eye, not for the gate: they are
-       five moments of the run, and nothing is refused on their account. */
-    var grabbing = true, shown = 0;
-    (function grab() {
-      if (!grabbing || shown >= SHOTS_WANT) return;
-      var c = snapCanvas(video);
-      if (c) { shown++; paintSlot(shown - 1, c.toDataURL('image/jpeg', 0.7)); }
-      setTimeout(grab, 950);
-    })();
-
-    return face.enrol(inputs, { want: SHOTS_WANT, min: SHOTS_WANT }).then(function (r) {
-      grabbing = false;
-      shots = r.descriptors || [];
-      lastSpread = typeof r.poseSpread === 'number' ? r.poseSpread : null;
-      var moved = (r.hints || []).indexOf('move') >= 0;
-      if (r.ok) {
-        cap.textContent = 'تمام، خدنا ' + shots.length + ' صور.';
-        note.textContent = 'الوش اتقرا من ' + shots.length + ' زوايا · ' + poseSpreadText(r.poseSpread) + '.';
-      } else {
-        cap.textContent = moved ? 'كان واقف في نفس الوضع. لف وشه شوية.'
-          : 'مش عارفين ناخد 5 صور واضحة.';
-        var seen = {}, why = [];
-        (r.refused || []).forEach(function (w) { if (!seen[w]) { seen[w] = 1; why.push(whyAr(w)); } });
-        var parts = [];
-        if (why.length) parts.push('اللي اترفض: ' + why.slice(0, 3).join(' · '));
-        if (moved) parts.push('صور كتير كانوا نفس الوضع');
-        parts.push('خدنا ' + shots.length + ' من 5');
-        note.textContent = parts.join('. ') + '. لف وشه شوية يمين وشمال بين الصور وجرّب تاني.';
-        $$('#shots .s').forEach(function (sl) { if (sl.querySelector('img')) sl.classList.add('dim'); });
-        // the primary button must not promise an enrolment that did not happen
-        var sb = $('#saveBtn');
-        if (sb) sb.textContent = 'احفظ من غير وش';
-        if (!$('#retryBtn')) {
-          var rb = document.createElement('button');
-          rb.type = 'button';
-          rb.className = 'btn ghost';
-          rb.id = 'retryBtn';
-          rb.textContent = 'جرب تاني';
-          rb.addEventListener('click', function () { retryShots(); });
-          var foot = $('#saveBtn') && $('#saveBtn').parentNode;
-          if (foot) foot.insertBefore(rb, $('#saveBtn'));
-        }
-      }
-      try { note.scrollIntoView({ block: 'nearest' }); } catch (e) {}
-      return shots;
-    });
-  }
-
-  /* The frame the gate grades, at the camera's own size: the box the engine
-     reports is in these coordinates. */
-  function snapCanvas(video) {
-    try {
-      var w = video.videoWidth, h = video.videoHeight;
-      if (!w || !h) return null;
-      var c = document.createElement('canvas');
-      c.width = w; c.height = h;
-      c.getContext('2d').drawImage(video, 0, 0, w, h);
-      return c;
-    } catch (e) { return null; }
-  }
-
-  function snapshot(video, box) {
-    var c = document.createElement('canvas');
-    var w = video.videoWidth, h = video.videoHeight;
-    var pad = 0.35;
-    var bx = box ? Math.max(0, box.x - box.width * pad) : 0;
-    var by = box ? Math.max(0, box.y - box.height * pad) : 0;
-    var bw = box ? Math.min(w - bx, box.width * (1 + pad * 2)) : w;
-    var bh = box ? Math.min(h - by, box.height * (1 + pad * 2)) : h;
-    c.width = 200;
-    c.height = Math.round(200 * (bh / bw));
-    var cx = c.getContext('2d');
-    cx.translate(c.width, 0);
-    cx.scale(-1, 1);
-    cx.drawImage(video, bx, by, bw, bh, 0, 0, c.width, c.height);
-    return c.toDataURL('image/jpeg', 0.8);
-  }
-
   function feeText(v) { return v == null || v === '' ? 'مش متحدد' : v + ' ج'; }
 
   /* What the teacher is about to change, field by field. An empty list means
      nothing changed, and then there is nothing to save. */
-  function studentDiff(s, data, descriptor, shotsCount) {
+  function studentDiff(s, data) {
     var rows = [];
     if (!s) {
       rows.push({ k: 'الاسم', to: data.name });
       rows.push({ k: 'المجموعة', to: data.group || 'من غير مجموعة' });
       rows.push({ k: 'الشهرية', to: feeText(data.fee.amount) });
       if (data.parentPhone) rows.push({ k: 'ولي الأمر', to: data.parentPhone });
-      rows.push({ k: 'وش الطالب', to: descriptor ? 'هيتسجل ويبقى على الكاميرا' : 'مش متسجل' });
+      rows.push({ k: 'الوش', to: 'بيتسجل من شاشة الكاميرا' });
       if (data.consent && data.consent.by) {
         rows.push({ k: 'موافقة ولي الأمر', to: data.consent.by +
           (data.consent.relation ? ' · ' + data.consent.relation : '') });
@@ -1617,10 +1348,6 @@
       rows.push({ k: 'تليفون ولي الأمر', from: s.parentPhone || 'مفيش', to: data.parentPhone || 'مفيش' });
     }
     if ((s.address || '') !== data.address) rows.push({ k: 'مكان الإقامة', from: s.address || 'مفيش', to: data.address || 'مفيش' });
-    if (descriptor) {
-      rows.push({ k: 'وش الطالب', from: s.descriptor ? 'متسجل قبل كده' : 'مش متسجل',
-        to: shotsCount ? shotsCount + ' صور جديدة' : 'الصورة اللي الكاميرا شافتها' });
-    }
     var hadConsent = s.consent && s.consent.by;
     var hasConsent = data.consent && data.consent.by;
     if (hadConsent !== hasConsent && hasConsent) {
@@ -1630,18 +1357,16 @@
     return rows;
   }
 
-  function applySave(id, data, descriptor, descriptors) {
+  function applySave(id, data) {
     var student;
     if (id) {
       student = store.updateStudent(id, data);
-      if (descriptors) store.updateStudent(id, { descriptor: descriptor, descriptors: descriptors });
     } else {
-      student = store.addStudent(Object.assign({}, data, { descriptor: descriptor, descriptors: descriptors }));
+      student = store.addStudent(data);
     }
 
     if (pending && pending.alertId) decide(pending.alertId, 'enrolled', student.id);
 
-    rebuildFaces();
     closeModal();
     pending = null;
     render();
@@ -1663,10 +1388,6 @@
       fee: { amount: feeRaw ? Number(feeRaw) : null }
     };
 
-    var descriptors = shots.length >= 5 ? shots.slice()
-      : (pending && pending.descriptor ? [pending.descriptor] : null);
-    var descriptor = descriptors ? descriptors[0] : null;
-
     var consentBy = $('#fConsent').value.trim();
     var consentRel = $('#fConsentRel').value.trim();
     var consent = consentBy ? {
@@ -1677,35 +1398,13 @@
 
     data.consent = consent;
 
-    // A face template of a minor needs a record of who agreed to it, taken at
-    // the only moment the parent is actually in the room. A name with no
-    // relation is a name a parent can dispute later, so both are required.
-    if (descriptor && !consent) {
-      toast('اكتب مين وافق على تسجيل الوش الأول');
-      $('#fConsent').focus();
-      return;
-    }
+    // The face itself is taken at the camera, and the camera asks who agreed
+    // before it shoots. This sheet keeps the same record in one place, so a
+    // name with no relation is still refused: a name a parent can dispute.
     if (consent && !consent.relation) {
       toast('اختار صفته: الأب ولا الأم ولا الوصي');
       $('#fConsentRel').focus();
       return;
-    }
-
-    // Two students with the same face is a data problem, not a design choice.
-    if (descriptor) {
-      var clash = null;
-      store.listStudents().forEach(function (s) {
-        if (s.id === id) return;
-        var theirs = (s.descriptors && s.descriptors.length) ? s.descriptors : (s.descriptor ? [s.descriptor] : []);
-        theirs.forEach(function (d0) {
-          var d = distance(descriptor, d0);
-          if (d < ((face && face.threshold) || 0.45) && (!clash || d < clash.d)) clash = { s: s, d: d };
-        });
-      });
-      if (clash) {
-        toast('الوش ده قريب من ' + clash.s.name + ' (' + clash.s.code + '). مش هينفع يتسجل مرتين.');
-        return;
-      }
     }
 
     var s0 = id ? store.studentById(id) : null;
@@ -1713,9 +1412,8 @@
     /* The dialog and the save read the same object. Not the form, not a second
        read of the fields: this copy is what the teacher is approving and what
        applySave() writes, so a field cannot move between the two. */
-    if (descriptor && lastSpread != null) data.poseSpread = lastSpread;
     var payload = JSON.parse(JSON.stringify(data));
-    var rows = studentDiff(s0, payload, descriptor, shots.length);
+    var rows = studentDiff(s0, payload);
 
     if (!rows.length) {
       toast('مفيش حاجة اتغيرت');
@@ -1723,15 +1421,14 @@
       return;
     }
 
-    var enrolling = !!descriptor && !(s0 && s0.descriptor);
     askConfirm({
       title: s0 ? 'هتتغير بيانات ' + s0.name : 'هيتسجل طالب جديد',
       sub: s0 ? 'دي الحاجات اللي هتتغير، ولو مش مظبوطة ارجع عدّلها.' : 'اتأكد من البيانات قبل ما نحفظ.',
       rows: rows,
-      ok: enrolling ? 'تمام، سجّل الوش' : 'أيوه، احفظ',
-      tone: enrolling ? 'primary' : 'primary',
-      note: enrolling ? 'بعد كده الكاميرا هتعرفه من وشه.' : '',
-      run: function () { applySave(id, payload, descriptor, descriptors); }
+      ok: 'أيوه، احفظ',
+      tone: 'primary',
+      note: s0 ? '' : 'وشه بيتسجل بعد كده من شاشة الكاميرا.',
+      run: function () { applySave(id, payload); }
     });
   }
 
@@ -1955,9 +1652,9 @@
       e.stopPropagation();
       var aids = enrol.dataset.enrol.split(',');
       var alert = store.db.alerts.filter(function (a) { return a.id === aids[0]; })[0];
-      // The face the camera already saw is a usable template, so the teacher
-      // can enrol from the notification without the student standing there.
-      openModal(null, alert ? { alertId: aids.join(','), descriptor: alert.descriptor || null } : null);
+      // The name and the record are made here; the face is taken at the camera,
+      // the next time the student stands in front of it.
+      openModal(null, alert ? { alertId: aids.join(',') } : null);
       return;
     }
 
@@ -2062,7 +1759,6 @@
           });
           if (db.account && db.account.name) store.db.account = db.account;
           store._save();
-          rebuildFaces();
           render();
           toast('النسخة اترجعت · ' + got.students + ' طالب');
         }
@@ -2183,7 +1879,6 @@
   // Anything already waiting when the page opens belongs in the page, not
   // in a popup the teacher did not ask for.
   store.openAlerts().forEach(function (a) { seen[a.id] = 1; });
-  rebuildFaces();
   setView('overview');
   bootSync();
   paintConnection();
@@ -2237,7 +1932,6 @@
     refreshToken();
     setInterval(refreshToken, 25 * 60 * 1000);
     sync.start(function () {
-      rebuildFaces();
       render();
       paintSync();
     }).then(paintSync);

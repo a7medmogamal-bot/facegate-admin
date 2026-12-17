@@ -394,20 +394,6 @@ a{color:inherit}
   appearance:none;background-image:none;
 }
 
-.shots{display:flex;gap:8px;margin-top:6px}
-.shots .s{
-  flex:1;aspect-ratio:4/3;border-radius:10px;overflow:hidden;
-  background:rgba(255,255,255,.04);border:1px dashed var(--line);
-  display:grid;place-items:center;font-size:10px;color:var(--ink-4);
-}
-.shots .s img{width:100%;height:100%;object-fit:cover}
-.shots .s.dim{opacity:.34}
-.shots .s{position:relative}
-.shots .s[data-n]::after{
-  content:attr(data-n);position:absolute;inset-inline-start:5px;top:4px;
-  font-size:9.5px;line-height:1;padding:2px 4px;border-radius:5px;
-  background:rgba(7,8,10,.72);color:var(--ink-2);
-}
 .chips{display:flex;gap:8px;margin:0 0 12px}
 .chip{
   height:30px;padding:0 12px;border-radius:99px;font-size:11.5px;font-family:inherit;
@@ -443,15 +429,6 @@ a{color:inherit}
   margin-inline-start:10px;padding:2px 8px;border-radius:7px;
   background:rgba(198,242,78,.16);border:1px solid var(--lime-line);color:var(--lime);
   font-variant-numeric:tabular-nums;letter-spacing:.06em;
-}
-.cam{
-  position:relative;border-radius:14px;overflow:hidden;
-  background:#000;aspect-ratio:16/9;max-height:186px;margin-bottom:11px;
-}
-.cam video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
-.cam .cap{
-  position:absolute;inset-inline:0;bottom:0;padding:8px 10px;
-  font-size:10.5px;color:var(--ink-2);background:linear-gradient(transparent,rgba(0,0,0,.7));
 }
 .modal-foot{
   display:flex;gap:9px;flex:0 0 auto;margin:0;
@@ -700,29 +677,12 @@ a{color:inherit}
 .notconn b{display:block;font-size:14px;color:var(--amber);margin-bottom:5px}
 .notconn p{margin:0;color:var(--ink-2);font-size:13px;line-height:1.65}
 
-/* The enrolment block on a build with no face engine: the teacher is told
-   where the face is taken, in the same place the camera used to be. */
-.noengine{
-  padding:16px;
-  background:var(--card);
-  border:1px solid var(--line);
-  border-radius:14px;
-}
-.noengine b{display:block;font-size:14px;margin-bottom:6px}
-.noengine p{margin:0;color:var(--ink-2);font-size:13px;line-height:1.65}
-.noengine .sec-t{margin-top:10px;color:var(--ink-3)}
-
-/* The camera before the teacher asks for it: a place where the face will be
-   taken, with the one button that fetches the engine and opens it. */
-.cam[data-idle="1"]{
-  display:grid;place-items:center;gap:10px;
+/* Where the face gets taken, said in one line where the camera used to be. */
+.face-where{
+  margin:0 0 4px;padding:12px 14px;border-radius:12px;
   background:rgba(255,255,255,.03);border:1px dashed var(--line);
+  color:var(--ink-2);font-size:12.5px;line-height:1.6;
 }
-.cam[data-idle="1"] video{display:none}
-.cam[data-idle="1"] .cap{
-  position:static;background:none;text-align:center;padding:0 18px;font-size:11.5px;
-}
-.cam-go{height:34px;padding:0 16px;border-radius:10px}
 
 /* ---------- faces that need re-shooting ---------- */
 
