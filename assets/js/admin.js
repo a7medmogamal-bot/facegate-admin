@@ -236,8 +236,51 @@
     var what = d.kind === 'camera' ? 'الكاميرا' : 'محرك التعرف';
     box.hidden = false;
     box.innerHTML = '<b>' + what + ' وقف في الكاميرا</b>' +
-      '<span>آخر مرة ' + esc(timeOf(d.at)) + ' · ' + esc(d.detail || '') + '</span>';
+      '<span>آخر مرة ' + esc(timeOf(d.at)) + ' · ' + esc(d.detail || '') + '</span>' +
+      attemptsHtml();
   }
+
+  /* The kiosk writes one row per recognition attempt into this device's
+     storage. Reading it here is the difference between "the camera is bad" and
+     "this student's face needs re-shooting", so it is on the page rather than
+     behind a console. */
+  function nameOf(id) {
+    var list = store.listStudents();
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i].name || id;
+    return id;
+  }
+
+  function attemptsHtml() {
+    var rows = [];
+    try {
+      rows = JSON.parse(localStorage.getItem('facegate.attempts.' + store.id) || '[]') || [];
+    } catch (e) { rows = []; }
+    if (!rows.length) return '';
+    var lines = rows.slice(-20).reverse().map(function (a) {
+      var d = new Date(a.t || Date.now());
+      var hh = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+      var who = a.studentId ? (nameOf(a.studentId)) : (a.best || a.nearest || '—');
+      var dist = (a.distance == null) ? '—' : (Math.round(a.distance * 100) / 100).toFixed(2);
+      return hh + '  ' + (a.kind || 'detect') + '  ' + who + '  ' + dist + (a.faceFound === false ? '  no-face' : '');
+    });
+    return '<div class="attempts"><b>آخر محاولات الكاميرا</b>' +
+      '<pre id="attBody">' + esc(lines.join('\n')) + '</pre>' +
+      '<div class="attempts-b"><button class="btn sm ghost" type="button" id="attCopy">انسخ السجل</button>' +
+      '<span class="att-ok" id="attOk" hidden>اتنسخ</span></div></div>';
+  }
+
+  document.addEventListener('click', function (e) {
+    if (!e.target.closest('#attCopy')) return;
+    var pre = document.getElementById('attBody');
+    if (!pre) return;
+    var done = function () {
+      var ok = document.getElementById('attOk');
+      if (ok) ok.hidden = false;
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(pre.textContent).then(done).catch(function () {});
+    }
+  });
 
   function render() {
     $('#meName').textContent = session.accountName;
@@ -262,6 +305,46 @@
 
   function hasFace(s) {
     return !!((s.descriptors && s.descriptors.length) || s.descriptor);
+  }
+
+  /* The new engine reads 512 numbers per face. A student enrolled by the old one
+     has 128, and those two cannot be compared at all: the engine says so instead
+     of mismatching them silently, and this is the same rule on this side, so the
+     dashboard can show it without pulling a 17 MB engine to answer a question
+     about a record. */
+  function faceState(s) {
+    var list = (s && s.descriptors && s.descriptors.length) ? s.descriptors
+      : (s && s.descriptor ? [s.descriptor] : []);
+    if (!list.length) return 'none';
+    for (var i = 0; i < list.length; i++) {
+      if (!list[i] || list[i].length !== 512) return 'legacy';
+    }
+    return 'ok';
+  }
+
+  function legacyStudents() {
+    return store.listStudents().filter(function (s) { return faceState(s) === 'legacy'; });
+  }
+
+  /* A student enrolled by the old engine will never be recognised by the new
+     one, and at the door that looks exactly like a stranger. So the count sits
+     on the overview, where he cannot miss it, with the one action that fixes it. */
+  function paintLegacyStrip() {
+    var host = document.getElementById('viewOverview') || document.querySelector('.view[data-view="overview"]');
+    var old = document.getElementById('legacyStrip');
+    var list = legacyStudents();
+    if (!list.length) { if (old) old.remove(); return; }
+    if (!host) return;
+    var el = old || document.createElement('div');
+    el.id = 'legacyStrip';
+    el.className = 'legacy-strip';
+    el.innerHTML = '<b>' + list.length + (list.length === 1 ? ' طالب وشه محتاج يتسجل تاني' : ' طالب أوشهم محتاجة تتسجل تاني') + '</b>' +
+      '<p>الأوش دي اتسجلت بمحرك التعرف القديم، والجديد مش بيقارنها خالص — يعني الكاميرا هتشوفهم غرباء كل يوم. ' +
+      'سجّل وشهم تاني من شاشة الكاميرا (الترس → سجّل طالب)، وهيتعرفوا عادي.</p>' +
+      '<button class="btn sm" type="button" id="legacyGo">شوف الطلاب</button>';
+    if (!old) host.insertBefore(el, host.firstChild);
+    var go = el.querySelector('#legacyGo');
+    if (go) go.addEventListener('click', function () { setView('students'); });
   }
 
   function filtered() {
@@ -296,6 +379,7 @@
   }
 
   function renderOverview() {
+    paintLegacyStrip();
     var today = S.dayKey();
     var co = IN.closeOut(store, today);
     var drop = IN.dropping(store, today);
@@ -364,7 +448,9 @@
       var s = store.studentById(a.studentId);
       if (!s) return '';
       return '<tr data-student="' + esc(s.id) + '">' +
-        '<td class="name">' + esc(s.name) + '</td>' +
+        '<td class="name">' + esc(s.name) +
+          (faceState(s) === 'legacy' ? ' <span class="tag warn" title="الوش متسجل بمحرك قديم ومش بيتقارن بالجديد">الوش محتاج يتسجل تاني</span>' : '') +
+        '</td>' +
         '<td><span class="code">' + esc(s.code) + '</span></td>' +
         '<td class="dim">' + esc(s.group || '—') + '</td>' +
         '<td class="num">' + esc(timeOf(a.at)) + '</td></tr>';
