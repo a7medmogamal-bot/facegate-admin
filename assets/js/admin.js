@@ -2434,6 +2434,13 @@
        student being marked and a teacher seeing that he was: without it the
        dashboard only learns about the door when somebody reloads it. */
     setInterval(function () { if (sync && sync.live) sync.live(onLive); }, 3000);
+    /* The watch only asks for the last minute and a half, so a tab that was in
+       the background (a phone in a pocket) catches up properly when it comes
+       back instead of waiting for the next arrival to bring the rest with it. */
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) return;
+      if (sync && sync.refresh) sync.refresh(function () { render(); }).catch(function () {});
+    });
   }
 
   window.FaceGateAdmin = {
