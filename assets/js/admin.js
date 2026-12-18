@@ -211,6 +211,47 @@
       attemptsHtml();
   }
 
+  /* The engine's own measurements, filed from measure.html on the kiosk. They
+     are the teacher's own data: he sees them here and deletes them here, with
+     no console and no request to anybody. */
+  var engineRuns = null;          // null: not asked yet, []: asked, none
+  function loadEngineRuns() {
+    if (!sync || !sync.diagnostics) { engineRuns = []; paintEngineRuns(); return; }
+    sync.diagnostics.list().then(function (rows) {
+      engineRuns = rows || [];
+      paintEngineRuns();
+    }).catch(function (e) {
+      console.warn('FaceGate diagnostics:', e && e.message);
+      engineRuns = [];
+      paintEngineRuns();
+    });
+  }
+
+  function runWhen(r) {
+    var t = r.at ? new Date(r.at) : (r.atServer ? new Date(r.atServer) : null);
+    if (!t || isNaN(t)) return '—';
+    return t.toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short' }) + ' · ' + timeOf(t);
+  }
+
+  function paintEngineRuns() {
+    var box = $('#engineRuns');
+    if (!box) return;
+    if (!engineRuns || !engineRuns.length) { box.hidden = true; return; }
+    box.hidden = false;
+    box.innerHTML = '<b>قياسات المحرك</b>' +
+      '<span>كل مرة تتشغّل صفحة القياس وتتبعت، بتتسجل هنا. دي بياناتك، وتقدر تمسحها.</span>' +
+      '<div class="runs">' + engineRuns.map(function (r) {
+        var worst = (r.worst == null) ? '—' : (Math.round(r.worst * 100) / 100).toFixed(2);
+        var best = (r.best == null) ? '—' : (Math.round(r.best * 100) / 100).toFixed(2);
+        return '<div class="run" data-run="' + esc(r.id) + '">' +
+          '<span class="when">' + esc(runWhen(r)) + '</span>' +
+          '<span class="what">' + esc(r.modelId || '—') + ' · الحد ' + esc(String(r.threshold == null ? '—' : r.threshold)) +
+            ' · أقرب ' + best + ' · أبعد ' + worst + '</span>' +
+          '<button class="btn sm ghost" type="button" data-run-del="' + esc(r.id) + '">امسح</button>' +
+          '</div>';
+      }).join('') + '</div>';
+  }
+
   /* The kiosk writes one row per recognition attempt into this device's
      storage. Reading it here is the difference between "the camera is bad" and
      "this student's face needs re-shooting", so it is on the page rather than
@@ -264,6 +305,7 @@
     pill.hidden = open === 0;
 
     paintKioskDiag();
+    paintEngineRuns();
     if (view === 'overview') renderOverview();
     if (view === 'students') renderStudents();
     if (view === 'attendance') renderAttendance();
@@ -1658,6 +1700,23 @@
       return;
     }
 
+    var runDel = t.closest('[data-run-del]');
+    if (runDel) {
+      e.stopPropagation();
+      var runId = runDel.dataset.runDel;
+      if (!sync || !sync.diagnostics) return;
+      runDel.disabled = true;
+      sync.diagnostics.remove(runId).then(function () {
+        engineRuns = (engineRuns || []).filter(function (r) { return r.id !== runId; });
+        paintEngineRuns();
+        toast('اتمسح القياس');
+      }).catch(function (err) {
+        runDel.disabled = false;
+        toast('مش قادرين نمسح: ' + ((err && err.message) || '').slice(0, 60));
+      });
+      return;
+    }
+
     var vis = t.closest('[data-visitor]');
     if (vis) {
       e.stopPropagation();
@@ -1880,6 +1939,7 @@
   // in a popup the teacher did not ask for.
   store.openAlerts().forEach(function (a) { seen[a.id] = 1; });
   setView('overview');
+  loadEngineRuns();
   bootSync();
   paintConnection();
   watchStrangers();
