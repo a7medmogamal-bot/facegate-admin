@@ -55,6 +55,8 @@
 
     </nav>
 
+    <div class="gside" id="gside"></div>
+
     <div class="me">
       <b id="meName">—</b>
       <span id="meMail">—</span>
@@ -75,6 +77,10 @@
         <p id="viewSub">—</p>
       </div>
       <div class="tools">
+        <button class="btn sm ghost gtoggle" id="gToggle" type="button">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"></path></svg>
+          المجاميع
+        </button>
         <span class="sync" id="syncDot" data-mode="off" title="حالة الحفظ على Firebase">
           <i></i><b id="syncText">على الجهاز</b>
         </span>
@@ -193,6 +199,10 @@
             <p class="gp-hint">لما يوم من الأيام دي ييجي وميعادها يدق، الحضور بيتسجل على المجموعة دي لوحده — من غير ما تختار حاجة.</p>
           </div>
         </div>
+      </section>
+
+      <section class="view" data-view="group">
+        <div id="gpPage"></div>
       </section>
 
       <section class="view" data-view="exams">
