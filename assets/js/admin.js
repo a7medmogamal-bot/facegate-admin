@@ -2644,6 +2644,27 @@
     toast('النسخة نزلت على الموبايل · ' + name);
   });
 
+  /* The same way out on this side: wipe the device's copy and take the cloud's
+     roster as the truth, without a browser menu. Two taps, like the kiosk. */
+  var wipeArm = 0;
+  $('#wipeBtn').addEventListener('click', function () {
+    var btn = this;
+    if (Date.now() - wipeArm > 5000) {
+      wipeArm = Date.now();
+      btn.textContent = 'متأكد؟ هتمسح نسخة الجهاز';
+      return;
+    }
+    wipeArm = 0;
+    btn.textContent = 'امسح نسخة الجهاز';
+    store.reset();
+    render();
+    if (sync && sync.start) {
+      sync.start(function () { render(); toast('اتمسحت، واللي على السحابة رجع'); });
+    } else {
+      toast('اتمسحت. الجهاز مش متوصل بـ Firebase، فمفيش حاجة ترجع.');
+    }
+  });
+
   $('#restoreBtn').addEventListener('click', function () { $('#restoreFile').click(); });
 
   $('#restoreFile').addEventListener('change', function () {
