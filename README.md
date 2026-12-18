@@ -1,21 +1,28 @@
-# FaceGate — teacher dashboard
+# FaceGate — the teacher's dashboard
 
-The teacher's site: students, attendance, fees, unknown faces, exam grades, and
-enrolling a face from the laptop camera.
+This repository is the dashboard app itself, ready to serve.
 
-## Deploying it
+- Entry: `index.html` (the dashboard). `/` serves it.
+- Service worker cache: `facegate-admin-v16`
+- **No camera and no face capture here, by design.** This tree contains no
+  `face-engine.js`, no `.onnx` models and no `vendor/ort`: 15 MB of weights that
+  no page here could use. A face is taken on the kiosk and nowhere else.
 
-Import this repository in Vercel and change nothing. Plain static site at the
-root: no framework, no build command, no output directory, no environment
-variables.
+## Vercel
 
-## Sign-in
+- Framework Preset: **Other**
+- Build Command: `node build.mjs admin` (it writes `assets/js/env.js` from the
+  environment and leaves the files alone, because this tree is already built)
+- Output Directory: `.`
+- Environment variables: none needed.
 
-Firebase Authentication's own Google provider. There is no OAuth client id to
-set: the site's domain only has to be listed in the Firebase project under
-Authentication → Settings → Authorized domains.
+Firebase keys are not environment variables: they live in `assets/js/config.js`
+and both apps read the same file, so the two projects talk to the same Firebase
+project.
 
-## What this repository does not contain
+## What is in here
 
-No camera kiosk page. The kiosk is a separate site, and the two meet only
-through Firebase.
+Students, groups (a name, a start time and weekdays — the group whose time it is
+takes the attendance), the month's attendance, fees, strangers, and exams with a
+per-group marks grid. The store and its Firebase mirror are the same files the
+kiosk uses.

@@ -35,11 +35,16 @@
   function sessionDays(store, upto, limit) {
     var seen = {};
     var from = ymd(new Date(Date.now() - 120 * 86400000));
-    if (typeof store.sessionsBetween === 'function') {
-      store.sessionsBetween(from, upto || ymd(new Date())).forEach(function (x) {
-        if (x.status === 'cancelled' || x.status === 'moved') return;
-        if (!upto || x.day <= upto) seen[x.day] = 1;
-      });
+    /* The days the centre runs are the days some group meets. There is no
+       lesson list to read: the group's weekdays are the timetable. */
+    if (typeof store.groupsMeetingOn === 'function') {
+      var d = new Date(from + 'T00:00:00');
+      var end = new Date((upto || ymd(new Date())) + 'T00:00:00');
+      while (d <= end) {
+        var k = ymd(d);
+        if (store.groupsMeetingOn(k).length) seen[k] = 1;
+        d.setDate(d.getDate() + 1);
+      }
     }
     if (!Object.keys(seen).length) {
       ((store.db && store.db.attendance) || []).forEach(function (a) {
@@ -54,12 +59,18 @@
   // exists, otherwise every day the centre ran.
   function studentDays(store, studentId, upto) {
     var s = store.studentById(studentId);
-    if (s && s.groupId && typeof store.studentSessions === 'function') {
+    var g = (s && s.groupId && typeof store.groupById === 'function')
+      ? store.groupById(s.groupId) : null;
+    if (g && (g.days || []).length) {
       var from = ymd(new Date(Date.now() - 120 * 86400000));
-      var list = store.studentSessions(studentId, from, upto || ymd(new Date()));
-      if (list.length) {
-        return list.map(function (x) { return x.day; }).sort().reverse();
+      var end = new Date((upto || ymd(new Date())) + 'T00:00:00');
+      var out = [];
+      var d = new Date(from + 'T00:00:00');
+      while (d <= end) {
+        if ((g.days || []).indexOf(d.getDay()) >= 0) out.push(ymd(d));
+        d.setDate(d.getDate() + 1);
       }
+      if (out.length) return out.sort().reverse();
     }
     return sessionDays(store, upto);
   }
@@ -248,16 +259,16 @@
 
     /* Which groups meet today, and whether their session has finished. With no
        session today nobody is expected, so there is nothing to be absent from. */
-    var today = (typeof store.sessionsOn === 'function')
-      ? store.sessionsOn(day).filter(function (x) { return x.status === 'open'; })
-      : [];
+    var today = (typeof store.groupsMeetingOn === 'function')
+      ? store.groupsMeetingOn(day) : [];
     var groupToday = {}, groupEnded = {};
-    today.forEach(function (x) {
-      if (!x.groupId) return;
-      groupToday[x.groupId] = 1;
-      var done = endedOn(day, x.time, now);
-      // a group counts as finished only when every session it has today has ended
-      groupEnded[x.groupId] = (x.groupId in groupEnded) ? (groupEnded[x.groupId] && done) : done;
+    var nowMin = now.getHours() * 60 + now.getMinutes();
+    var todayKey = ymd(now);
+    today.forEach(function (g) {
+      groupToday[g.id] = 1;
+      var w = (typeof store.groupWindow === 'function') ? store.groupWindow(g, day) : null;
+      var done = day < todayKey || (day === todayKey && (!w || nowMin >= w.end));
+      groupEnded[g.id] = done;
     });
 
     var absent = [], away = [], owes = [], call = [], notYet = [];

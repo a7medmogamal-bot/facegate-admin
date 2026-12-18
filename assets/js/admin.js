@@ -52,6 +52,10 @@
   var view = 'overview';
   var month = S.monthKey();
   var q = '';
+  /* studentId -> when his mark landed on this screen, so a row that arrived
+     while the teacher was looking can say so. Declared here because the first
+     render runs before the live loop is even set up. */
+  var fresh = {};
 
   /* ---------------- small helpers ---------------- */
 
@@ -105,10 +109,20 @@
     return 'https://wa.me/' + d + '?text=' + encodeURIComponent(text);
   }
 
-  // A photo is either a small local data URL or a hosted link from Imgbb.
+  // A photo is either a local data URL or a hosted link from Imgbb.
   function photoUrl(a) {
     if (!a || !a.photo) return null;
     return typeof a.photo === 'string' ? a.photo : (a.photo.url || null);
+  }
+
+  /* The picture the teacher opens is the whole frame the camera saw, not a
+     crop of the face: he asked for the room, and he knows who else can be in
+     it. `frame` is that picture; `photo` is the same one on records filed
+     before it existed, so one helper answers both. */
+  function frameUrl(a) {
+    if (!a) return null;
+    if (a.frame) return typeof a.frame === 'string' ? a.frame : (a.frame.url || null);
+    return photoUrl(a);
   }
 
   /* A toast carries a line, and sometimes one thing the person must remember:
@@ -139,7 +153,8 @@
     overview: ['نظرة عامة', 'اللي بيحصل النهاردة'],
     students: ['الطلاب', 'كل طالب ببياناته وكوده'],
     attendance: ['الحضور', 'مين جه ومين غاب في الشهر'],
-    schedule: ['الجدول', 'حصة لكل يوم، وتقدر تغير أي حصة لوحدها'],
+    groups: ['المجاميع', 'اسم وميعاد وأيام، والحضور بيتاخد لوحده'],
+    exams: ['الامتحانات', 'درجات الطلاب في كل امتحان، ومتوسط كل واحد'],
     money: ['الفلوس', 'المدفوع والمش مدفوع على كل طالب'],
     alerts: ['دخلاء', 'أوش الكاميرا مش عارفاها، مستنية قرارك']
   };
@@ -166,9 +181,6 @@
     var b = e.target.closest('button[data-view]');
     if (b) setView(b.dataset.view);
   });
-
-  $('#wkPrev').addEventListener('click', function () { weekOffset -= 1; render(); });
-  $('#wkNext').addEventListener('click', function () { weekOffset += 1; render(); });
 
   $('#prevMonth').addEventListener('click', function () { shiftMonth(-1); });
   $('#nextMonth').addEventListener('click', function () { shiftMonth(1); });
@@ -309,7 +321,8 @@
     if (view === 'overview') renderOverview();
     if (view === 'students') renderStudents();
     if (view === 'attendance') renderAttendance();
-    if (view === 'schedule') renderSchedule();
+    if (view === 'groups') renderGroups();
+    if (view === 'exams') renderExams();
     if (view === 'money') renderMoney();
     if (view === 'alerts') renderAlerts();
   }
@@ -460,12 +473,13 @@
     var rows = present.map(function (a) {
       var s = store.studentById(a.studentId);
       if (!s) return '';
-      return '<tr data-student="' + esc(s.id) + '">' +
+      return '<tr data-student="' + esc(s.id) + '"' + (isFresh(s.id) ? ' class="is-new"' : '') + '>' +
         '<td class="name">' + esc(s.name) +
           (faceState(s) === 'legacy' ? ' <span class="tag warn" title="الوش متسجل بمحرك قديم ومش بيتقارن بالجديد">الوش محتاج يتسجل تاني</span>' : '') +
+          (a.offWindow ? ' <span class="tag warn" title="جه في ميعاد مجموعة تانية">برّه ميعاده</span>' : '') +
         '</td>' +
         '<td><span class="code">' + esc(s.code) + '</span></td>' +
-        '<td class="dim">' + esc(s.group || '—') + '</td>' +
+        '<td class="dim">' + esc((a.groupId && store.groupById(a.groupId) ? store.groupById(a.groupId).name : s.group) || '—') + '</td>' +
         '<td class="num">' + esc(timeOf(a.at)) + '</td></tr>';
     }).join('');
 
@@ -540,10 +554,16 @@
   /* Days this student was expected in a month. A day with no session is not
      an absence, and the grid must not paint it as one. */
   function sessionDaysFor(studentId, month) {
-    var last = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate();
+    var s = store.studentById(studentId);
+    var g = s && s.groupId ? store.groupById(s.groupId) : null;
     var out = {};
-    store.studentSessions(studentId, month + '-01', month + '-' + String(last).padStart(2, '0'))
-      .forEach(function (x) { out[Number(x.day.slice(8))] = x; });
+    if (!g || !(g.days || []).length) return out;
+    var last = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate();
+    for (var d = 1; d <= last; d++) {
+      var key = month + '-' + String(d).padStart(2, '0');
+      var wd = new Date(key + 'T00:00:00').getDay();
+      if (g.days.indexOf(wd) >= 0) out[d] = { day: key, groupId: g.id };
+    }
     return out;
   }
 
@@ -614,168 +634,224 @@
     void pad;
   }
 
-  /* ---------------- the schedule ----------------
-     A week of sessions. Each session is its own object: cancelling one does
-     not change the group's pattern, and a moved one keeps the original on the
-     record so the reason is visible later. */
+  /* ---------------- the groups ----------------
+     A group is a name, a start time and the days it meets. That is the whole
+     timetable: there are no lessons to create, and nothing for the teacher to
+     choose at the door. When the clock reaches a group's time on a day it
+     meets, that group is the one being taken, and the kiosk files the mark
+     under it by itself.
+
+     Which group that is comes from the store, not from this file: the kiosk
+     asks the same function, so the two screens cannot disagree about who is
+     due now. */
   var WEEK_FULL = ['السبت', 'الحد', 'الاتنين', 'التلات', 'الأربع', 'الخميس', 'الجمعة'];
-  // Columns are narrow, and a clipped word is worse than a short one.
   var WEEK_SHORT = ['سبت', 'حد', 'تنين', 'تلات', 'أربع', 'خميس', 'جمعة'];
-  var weekOffset = 0;
-  var movingId = null;
 
-  function weekStart() {
-    var d = new Date();
-    d.setHours(0, 0, 0, 0);
-    d.setDate(d.getDate() - ((d.getDay() + 1) % 7) + weekOffset * 7);
-    return d;
+  // getDay() puts Sunday at 0; the centre's week starts on Saturday.
+  function dayWord(n) { return WEEK_FULL[(Number(n) + 1) % 7]; }
+  function dayShort(n) { return WEEK_SHORT[(Number(n) + 1) % 7]; }
+
+  // 1050 -> «٥:٣٠ م». The same clock the rest of the page speaks.
+  function minsClock(n) {
+    var h = Math.floor(Number(n) / 60) % 24;
+    var m = Number(n) % 60;
+    return (h % 12 || 12) + ':' + String(m).padStart(2, '0') + (h < 12 ? ' ص' : ' م');
   }
 
-  function wkDay(key) {
-    return Number(key.slice(8)) + ' ' + monthLabelShort(key.slice(0, 7));
+  function clockText(v) {
+    var m = /^(\d{1,2}):(\d{2})$/.exec(String(v || ''));
+    if (!m) return '—';
+    return minsClock(Number(m[1]) * 60 + Number(m[2]));
   }
 
-  // Times the centre actually uses, in the same shape the session chips show.
-  function timeOptions(sel, current) {
-    var out = '';
-    for (var h = 8; h <= 23; h++) {
-      for (var m = 0; m < 60; m += 30) {
-        var v = String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
-        out += '<option value="' + v + '">' + v + '</option>';
-      }
-    }
-    sel.innerHTML = out;
-    sel.value = current || '17:00';
-    if (!sel.value) sel.value = '17:00';
+  function groupDaysText(g) {
+    var days = (g && g.days) || [];
+    if (!days.length) return 'من غير أيام';
+    return days.slice().sort(function (x, y) { return ((x + 1) % 7) - ((y + 1) % 7); })
+      .map(dayShort).join(' · ');
   }
 
-  function renderSchedule() {
-    var start = weekStart();
-    var end = new Date(start.getTime());
-    end.setDate(end.getDate() + 6);
-    var from = S.dayKey(start), to = S.dayKey(end);
-    var today = S.dayKey();
-    var list = store.sessionsBetween(from, to);
+  function studentsIn(groupId) {
+    return store.listStudents().filter(function (s) { return s.groupId === groupId; });
+  }
 
-    $('#wkLabel').textContent = wkDay(from) + ' — ' + wkDay(to);
+  function cameOn(groupId, day) {
+    return studentsIn(groupId).filter(function (s) { return !!store.attendanceOn(s.id, day); });
+  }
 
-    var byDay = {};
-    list.forEach(function (x) { (byDay[x.day] = byDay[x.day] || []).push(x); });
+  /* The one card the teacher opens the page for: which group has the room
+     right now, how many of it have arrived, and the one tap that matters. */
+  function paintNow(now) {
+    var box = $('#gpNow');
+    if (!box) return;
+    var today = S.dayKey(now);
+    var current = store.currentGroups(now);
 
-    var html = '';
-    for (var i = 0; i < 7; i++) {
-      var d = new Date(start.getTime());
-      d.setDate(d.getDate() + i);
-      var key = S.dayKey(d);
-      var items = byDay[key] || [];
-      html += '<div class="wk-d' + (key === today ? ' today' : '') + '">' +
-        '<div class="wk-h"><span>' + WEEK_SHORT[i] + '</span><b>' + Number(key.slice(8)) + '</b></div>' +
-        items.map(sessionChip).join('') +
+    if (current.length) {
+      var head = current[current.length - 1];
+      var g = head.group;
+      var here = studentsIn(g.id);
+      var came = cameOn(g.id, today);
+      var left = Math.max(0, here.length - came.length);
+      var pct = here.length ? Math.round(came.length * 100 / here.length) : 0;
+      box.innerHTML =
+        '<div class="now" data-on="1">' +
+          '<div class="now-h">' +
+            '<span class="now-k"><i></i>دلوقتي</span>' +
+            '<b>' + esc(g.name) + '</b>' +
+            '<em>' + minsClock(head.start) + ' — ' + minsClock(head.end) + '</em>' +
+          '</div>' +
+          (current.length > 1
+            ? '<p class="now-more">' + (current.length === 2 ? 'فيه مجموعة تانية بنفس الميعاد'
+                : 'فيه ' + (current.length - 1) + ' مجموعات تانية بنفس الميعاد') +
+              ' — الطالب بيتحسب على مجموعته هو.</p>' : '') +
+          '<div class="now-n"><b>' + came.length + '</b><span>من ' + here.length + ' حضروا</span></div>' +
+          '<div class="now-bar"><i style="width:' + pct + '%"></i></div>' +
+          '<div class="now-acts">' +
+            '<button class="btn sm primary" type="button" data-gproll="' + esc(g.id) + '">' +
+              (left ? 'لسه ' + left + ' مجابوش' : 'الكل جه') + '</button>' +
+            '<button class="btn sm ghost" type="button" data-gpedit="' + esc(g.id) + '">تعديل المجموعة</button>' +
+          '</div>' +
         '</div>';
+      return;
     }
-    $('#wkGrid').innerHTML = html;
 
+    var next = store.nextGroup(now);
+    var when = '';
+    if (next) {
+      var nd = new Date(next.day + 'T00:00:00');
+      var sameDay = next.day === today;
+      when = (sameDay ? 'النهاردة' : dayWord(nd.getDay()) + ' ' + Number(next.day.slice(8))) +
+        ' · ' + minsClock(next.start) + ' · ' + next.group.name;
+    }
+    box.innerHTML =
+      '<div class="now" data-on="0">' +
+        '<div class="now-h"><span class="now-k">دلوقتي</span><b>مفيش مجموعة</b>' +
+          '<em>' + (when ? 'الجاية ' + esc(when) : 'مفيش مواعيد متسجلة') + '</em></div>' +
+        '<p class="now-p">' + (store.listGroups().length
+          ? 'الحضور بيتسجل على المجموعة اللي وقتها. أول ما ميعاد مجموعة ييجي، هي اللي هتتاخد لوحدها.'
+          : 'اعمل مجموعة الأول: اسمها، وميعادها، وأيامها.') + '</p>' +
+      '</div>';
+  }
+
+  function groupCard(g, current, today) {
+    var here = studentsIn(g.id);
+    var came = cameOn(g.id, today);
+    var isNow = current.some(function (c) { return c.group.id === g.id; });
+    var meetsToday = store.groupsMeetingOn(today).some(function (x) { return x.id === g.id; });
+    return '<article class="gp-card"' + (isNow ? ' data-now="1"' : '') + '>' +
+      '<div class="gp-time"><b>' + esc(clockText(g.time).replace(/\s?[صم]$/, '')) + '</b>' +
+        '<em>' + esc((clockText(g.time).match(/[صم]$/) || [''])[0]) + '</em></div>' +
+      '<div class="gp-main">' +
+        '<b>' + esc(g.name) + (isNow ? ' <span class="gp-now">دلوقتي</span>' : '') + '</b>' +
+        '<span class="gp-days">' + esc(groupDaysText(g)) + '</span>' +
+        '<span class="gp-meta">' + here.length + ' طالب' +
+          (meetsToday ? ' · ' + came.length + ' حضروا النهاردة' : '') + '</span>' +
+      '</div>' +
+      '<div class="gp-acts">' +
+        '<button class="gp-i" type="button" data-gpedit="' + esc(g.id) + '" aria-label="تعديل">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 20h4L19 9l-4-4L4 16z"></path></svg>' +
+        '</button>' +
+        '<button class="gp-i" type="button" data-gpdel="' + esc(g.id) + '" aria-label="حذف">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"></path></svg>' +
+        '</button>' +
+      '</div>' +
+      '</article>';
+  }
+
+  function paintGroups(now) {
+    var today = S.dayKey(now);
+    var current = store.currentGroups(now);
     var groups = store.listGroups();
-    var sel = $('#sxGroup');
-    var keep = sel.value;
-    sel.innerHTML = groups.length
-      ? groups.map(function (g) { return '<option value="' + esc(g.id) + '">' + esc(g.name) + '</option>'; }).join('')
-      : '<option value="">مفيش مجموعات لسه</option>';
-    if (keep && groups.some(function (g) { return g.id === keep; })) sel.value = keep;
+    $('#gpCount').textContent = groups.length
+      ? groups.length + (groups.length === 1 ? ' مجموعة' : ' مجموعات') : 'لسه مفيش مجموعات';
 
-    // The day picker offers the week on screen, so the teacher never types a date.
-    var dsel = $('#sxDate');
-    var wasDay = dsel.value;
-    var dayOpts = '';
-    for (var k = 0; k < 7; k++) {
-      var dd = new Date(start.getTime());
-      dd.setDate(dd.getDate() + k);
-      var kk = S.dayKey(dd);
-      dayOpts += '<option value="' + kk + '">' + WEEK_FULL[k] + ' ' + Number(kk.slice(8)) + '</option>';
-    }
-    dsel.innerHTML = dayOpts;
-    dsel.value = (wasDay && wasDay >= from && wasDay <= to) ? wasDay : today;
-    if (!dsel.value) dsel.value = from;
-    timeOptions($('#sxTime'), $('#sxTime').value);
+    // The group with the room first, then the ones meeting today, then the rest.
+    var meetings = store.groupsMeetingOn(today).map(function (g) { return g.id; });
+    var order = function (g) {
+      if (current.some(function (c) { return c.group.id === g.id; })) return 0;
+      if (meetings.indexOf(g.id) >= 0) return 1;
+      return 2;
+    };
+    var list = groups.slice().sort(function (x, y) {
+      var d = order(x) - order(y);
+      if (d) return d;
+      var tx = /^(\d{1,2}):(\d{2})$/.exec(String(x.time || ''));
+      var ty = /^(\d{1,2}):(\d{2})$/.exec(String(y.time || ''));
+      var mx = tx ? Number(tx[1]) * 60 + Number(tx[2]) : 9999;
+      var my = ty ? Number(ty[1]) * 60 + Number(ty[2]) : 9999;
+      return mx - my;
+    });
 
-    timeOptions($('#grTime'), $('#grTime').value);
-    $('#grCount').textContent = groups.length ? groups.length + ' مجموعة' : 'لسه مفيش مجموعات';
-    $('#grList').innerHTML = groups.length ? groups.map(function (g) {
-      // g.days holds JS weekday numbers (0 = Sunday); WEEK_FULL starts at Saturday
-      var days = (g.days || []).map(function (n) { return WEEK_FULL[(n + 1) % 7]; }).join(' · ');
-      return '<div class="gr-row"><b>' + esc(g.name) + '</b>' +
-        '<em>' + esc(days || 'من غير أيام') + (g.time ? ' · ' + esc(g.time) : '') + '</em>' +
-        '<span class="dim" style="font-size:11.5px">' +
-          store.listStudents().filter(function (x) { return x.groupId === g.id; }).length + ' طالب</span>' +
-        '<button class="btn sm ghost" data-gredit="' + esc(g.id) + '">تعديل</button>' +
-        '<button class="btn sm ghost" data-grdel="' + esc(g.id) + '">حذف</button></div>';
-    }).join('') : '<p class="empty">اعمل مجموعة الأول، وبعدها المواعيد بتتكرر لوحدها في الجدول.</p>';
-
-    renderGroupForm();
+    $('#gpList').innerHTML = list.length
+      ? list.map(function (g) { return groupCard(g, current, today); }).join('')
+      : '<p class="empty">لسه مفيش مجموعات. اكتب اسم المجموعة وميعادها وأيامها تحت، وهتبقى هي اللي بتاخد الحضور.</p>';
   }
 
-  function sessionChip(x) {
-    var g = store.groupById(x.groupId);
-    var name = g ? g.name : 'حصة زيادة';
-    var off = x.status === 'cancelled' || x.status === 'moved';
-    var label = x.status === 'cancelled' ? 'ملغية'
-      : x.status === 'moved' ? 'اتأجلت'
-      : x.extra && x.movedFrom ? 'حصة متأخرة'
-      : x.extra ? 'حصة زيادة' : '';
-    var acts = '';
-    if (x.status === 'open') {
-      acts = '<div class="sx-a">' +
-        '<button data-scancel="' + esc(x.id) + '">إلغاء</button>' +
-        '<button data-smove="' + esc(x.id) + '">تأجيل</button>' +
-        (x.extra ? '<button data-sdel="' + esc(x.id) + '">حذف</button>' : '') +
-        '</div>';
-      // The moment a session starts, the list the teacher actually wants.
-      if (sessionStarted(x)) {
-        var left = missingFor(x).length;
-        acts = '<div class="sx-a">' +
-          '<button class="rc-go" data-roll="' + esc(x.id) + '">' +
-          (left === 0 ? 'الكل جه' : left === 1 ? 'لسه واحد مجاش' : 'لسه ' + left + ' مجابوش') +
-          '</button></div>' + acts;
+  var gpTimePicker = null;
+
+  function paintGroupForm() {
+    var days = $('#gpDays');
+    if (days && !days.dataset.on) {
+      days.innerHTML = WEEK_FULL.map(function (n, i) {
+        var wd = (i + 6) % 7;                 // Saturday is 6 in getDay()
+        return '<button type="button" data-gpday="' + wd + '" aria-pressed="false">' + n + '</button>';
+      }).join('');
+      days.dataset.on = '1';
+    }
+    if (!gpTimePicker && window.FaceGatePicker && $('#gpTimeHost')) {
+      var opts = [];
+      for (var h = 8; h <= 23; h++) {
+        for (var m = 0; m < 60; m += 30) {
+          var v = String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
+          opts.push({ value: v, label: clockText(v) });
+        }
       }
-    } else if (x.status === 'cancelled') {
-      acts = '<div class="sx-a"><button data-sopen="' + esc(x.id) + '">رجّعها</button></div>';
+      gpTimePicker = window.FaceGatePicker.mount('#gpTimeHost', {
+        id: 'gpTime', title: 'ميعاد البداية', value: '17:00', options: opts
+      });
     }
-    // Where a postponed session actually went, so the empty slot is not a mystery.
-    if (x.status === 'moved') {
-      var to = store.db.sessions.filter(function (y) { return y.movedFrom === x.id; })[0];
-      if (to) label = 'اتأجلت لـ ' + WEEK_SHORT[(new Date(to.day + 'T00:00:00').getDay() + 1) % 7] +
-        ' ' + Number(to.day.slice(8)) + ' · ' + (to.time || '');
-    }
-    return '<div class="sx' + (off ? ' off' : '') + '">' +
-      '<b>' + esc(x.time || '—') + '</b><span>' + esc(name) + (label ? ' · ' + label : '') + '</span>' +
-      acts + '</div>';
   }
 
-  function sessionStarted(x) {
-    var today = S.dayKey();
-    if (x.day < today) return true;
-    if (x.day > today) return false;
+  function setGroupTime(v) {
+    if (gpTimePicker) gpTimePicker.set(v || '17:00', true);
+    else if ($('#gpTime')) $('#gpTime').value = v || '17:00';
+  }
+
+  function groupFormState() {
+    return {
+      id: $('#gpId').value || null,
+      name: $('#gpName').value.trim(),
+      time: $('#gpTime').value || null,
+      days: $$('#gpDays button[aria-pressed="true"]').map(function (b) { return Number(b.dataset.gpday); })
+    };
+  }
+
+  function clearGroupForm() {
+    $('#gpId').value = '';
+    $('#gpName').value = '';
+    setGroupTime('17:00');
+    $('#gpFormTitle').textContent = 'مجموعة جديدة';
+    $$('#gpDays button').forEach(function (b) { b.setAttribute('aria-pressed', 'false'); });
+  }
+
+  function renderGroups() {
     var now = new Date();
-    var hm = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
-    return String(x.time || '99:99') <= hm;
+    paintNow(now);
+    paintGroups(now);
+    paintGroupForm();
   }
 
-  function missingFor(x) {
-    return store.listStudents().filter(function (s) {
-      return s.groupId === x.groupId && !store.attendanceOn(s.id, x.day);
-    });
-  }
-
-  /* One session's roll call: who is still not here, with the three things a
-     teacher does about it right there. */
-  function openRollCall(sessionId) {
-    var x = store.sessionById(sessionId);
-    if (!x) return;
-    var g = store.groupById(x.groupId);
-    var away = missingFor(x);
-    var here = store.listStudents().filter(function (s) {
-      return s.groupId === x.groupId && store.attendanceOn(s.id, x.day);
-    });
+  /* One group's evening: who has not come yet, and the three things the
+     teacher does about it. Same shape as the old roll call, because it is the
+     same job: it just knows a group and a day instead of a lesson. */
+  function openGroupRoll(groupId, day) {
+    var g = store.groupById(groupId);
+    if (!g) return;
+    day = day || S.dayKey();
+    var all = studentsIn(g.id);
+    var away = all.filter(function (s) { return !store.attendanceOn(s.id, day); });
+    var here = all.filter(function (s) { return !!store.attendanceOn(s.id, day); });
 
     var rows = away.map(function (s) {
       var tel = (s.parentPhone || s.phone || '').replace(/[^0-9+]/g, '');
@@ -784,27 +860,28 @@
         '<span class="code dim">' + esc(s.code) + '</span><span class="sp"></span>' +
         (tel ? '<a class="btn sm ghost" href="tel:' + esc(tel) + '" data-contact="' + esc(s.id) + '" data-kind="absence">اتصال</a>' : '') +
         (wa ? '<a class="btn sm wa" href="' + esc(wa) + '" target="_blank" rel="noopener" data-contact="' + esc(s.id) + '" data-kind="absence">واتساب</a>' : '') +
-        '<button class="btn sm" data-rc-excuse="' + esc(s.id) + '" data-rc-day="' + esc(x.day) + '">بعذر</button>' +
+        '<button class="btn sm" data-rc-excuse="' + esc(s.id) + '" data-rc-day="' + esc(day) + '">بعذر</button>' +
         '</div>';
     }).join('');
 
     var cameRows = here.map(function (s) {
-      var rec = store.attendanceOn(s.id, x.day);
-      var t = rec ? timeOf(rec.at) : '';
+      var rec = store.attendanceOn(s.id, day);
       return '<div class="rc-row quiet"><b>' + esc(s.name) + '</b>' +
         '<span class="code dim">' + esc(s.code) + '</span><span class="sp"></span>' +
-        '<span class="rc-when">' + (rec && rec.state === 'excused' ? 'بعذر' : t) + '</span></div>';
+        '<span class="rc-when">' + (rec && rec.state === 'excused' ? 'بعذر'
+          : (rec ? timeOf(rec.at) : '')) +
+          (rec && rec.offWindow ? ' · برّه ميعاده' : '') + '</span></div>';
     }).join('');
 
     $('#sheet').innerHTML =
-      '<div class="rc-h"><div><h2>' + esc(x.time || '') + ' · ' + esc(g ? g.name : 'حصة زيادة') + '</h2>' +
-        '<p class="rc-sub">' + esc(wkDay(x.day)) + ' · ' +
-        (away.length
-          ? away.length + ' لسه مجابوش · ' + here.length + ' جم'
+      '<div class="rc-h"><div><h2>' + esc(g.name) + '</h2>' +
+        '<p class="rc-sub">' + esc(clockText(g.time)) + ' · ' + esc(groupDaysText(g)) + ' · ' +
+        (away.length ? away.length + ' لسه مجابوش · ' + here.length + ' جم'
           : 'الكل جه · ' + here.length) + '</p></div>' +
-        '<button class="x" id="sheetClose" type="button" aria-label="إغلاق">✕</button></div>' +
-      (away.length ? rows
-        : '<p class="rc-done">كل الطلاب جم الحصة دي.</p>') +
+        '<div class="rc-tools">' +
+          '<button class="btn sm ghost" type="button" data-export-group="' + esc(g.id) + '">تصدير الشهر</button>' +
+          '<button class="x" id="sheetClose" type="button" aria-label="إغلاق">✕</button></div></div>' +
+      (away.length ? rows : '<p class="rc-done">كل طلاب المجموعة جم النهاردة.</p>') +
       (away.length ? '<p class="rc-done">«بعذر» مش بيتحسب غياب في أي حساب، ولا في الرسالة لولي الأمر.</p>' : '') +
       (here.length ? '<p class="sec-t">اللي جم</p><div class="rc-came">' + cameRows + '</div>' : '');
 
@@ -816,38 +893,196 @@
         var who = store.studentById(b.dataset.rcExcuse);
         store.setAttendanceState(b.dataset.rcExcuse, b.dataset.rcDay, 'excused');
         toast('بعذر: ' + (who ? who.name : ''));
-        openRollCall(sessionId);
+        openGroupRoll(groupId, day);
         render();
       });
     });
   }
 
-  function renderGroupForm() {
-    var days = $('#grDays');
-    if (!days.dataset.on) {
-      days.innerHTML = WEEK_FULL.map(function (n, i) {
-        var wd = (i + 6) % 7;                     // Saturday is 6
-        return '<button type="button" data-day="' + wd + '" aria-pressed="false">' + n + '</button>';
-      }).join('');
-      days.dataset.on = '1';
+  /* ---------------- the exams ----------------
+     An exam is a name, a date, a group and the mark it is out of. The marks
+     are entered for the whole group on one grid, because a teacher with a
+     marked paper in front of him types thirty numbers in a row, not thirty
+     students one screen at a time. A past exam is the same object, so history
+     comes in through the same door. */
+
+  var exGroupPicker = null;
+  var exDatePicker = null;
+
+  // '٤٢' typed on an Arabic keyboard is a 42. Numbers must not break.
+  function toLatin(s) {
+    return String(s == null ? '' : s)
+      .replace(/[٠-٩]/g, function (d) { return String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)); })
+      .replace(/[۰-۹]/g, function (d) { return String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)); })
+      .replace(/[^\d.]/g, '');
+  }
+
+  function examDateOptions() {
+    var out = [];
+    var today = new Date();
+    for (var i = -420; i <= 0; i++) {
+      var d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
+      var key = S.dayKey(d);
+      out.push({
+        value: key,
+        label: d.toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'long', year: 'numeric' }),
+        note: (i === 0 ? 'النهاردة · ' : i === -1 ? 'امبارح · ' : '') + dayWord(d.getDay())
+      });
+    }
+    return out;
+  }
+
+  function examStats(list) {
+    var marks = store.db.marks || [];
+    var sum = 0, n = 0;
+    list.forEach(function (e) {
+      marks.forEach(function (m) {
+        if (m.examId === e.id && e.max) { sum += (m.value / e.max) * 100; n++; }
+      });
+    });
+    return { count: list.length, avg: n ? sum / n : null, marks: n };
+  }
+
+  function examCard(e) {
+    var g = e.groupId ? store.groupById(e.groupId) : null;
+    var inGroup = g ? studentsIn(g.id) : store.listStudents();
+    var marks = store.marksFor(e.id);
+    var done = Object.keys(marks).length;
+    var sum = 0, n = 0;
+    Object.keys(marks).forEach(function (k) { sum += marks[k]; n++; });
+    var avg = n ? (sum / n) : null;
+    var pct = (avg != null && e.max) ? Math.round(avg * 100 / e.max) : 0;
+    var d = new Date(String(e.date) + 'T00:00:00');
+    return '<article class="ex-card" data-exam="' + esc(e.id) + '">' +
+      '<div class="ex-top"><b>' + esc(e.name) + '</b>' +
+        (avg != null ? '<span class="ex-avg">متوسط ' + Math.round(avg * 10) / 10 + ' من ' + e.max + '</span>' : '') +
+        '<button class="ex-x" type="button" data-exdel="' + esc(e.id) + '" aria-label="حذف الامتحان">✕</button>' +
+      '</div>' +
+      '<div class="ex-meta">' + esc(g ? g.name : 'كل الطلاب') + ' · ' +
+        esc(d.toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'long' })) +
+        ' · من ' + esc(String(e.max)) + '</div>' +
+      (avg != null ? '<div class="ex-bar"><i style="width:' + pct + '%"></i></div>' : '') +
+      '<div class="ex-foot">' +
+        '<span class="ex-done">' + (done ? done + ' من ' + inGroup.length + ' اتسجلوا' : 'لسه مفيش درجات') + '</span>' +
+        '<button class="btn sm primary" type="button" data-marks="' + esc(e.id) + '">' +
+          (done ? 'افتح الدرجات' : 'ادخل الدرجات') + '</button>' +
+      '</div>' +
+      '</article>';
+  }
+
+  function renderExams() {
+    var list = store.listExams();
+    var st = examStats(list);
+    $('#exCount').textContent = list.length
+      ? list.length + (list.length === 1 ? ' امتحان' : ' امتحان') : 'لسه مفيش امتحانات';
+
+    $('#exStats').innerHTML = list.length
+      ? statCard('امتحانات مسجلة', st.count, 'امتحان', '') +
+        statCard('متوسط عام', st.avg == null ? '—' : Math.round(st.avg) + '٪', st.marks + ' درجة', st.avg != null ? 'ok' : '')
+      : '';
+
+    $('#exList').innerHTML = list.length
+      ? list.map(examCard).join('')
+      : '<p class="empty">لسه مفيش امتحانات. اكتب اسم الامتحان وميعاده والمجموعة اللي امتحنته، وبعدها تدخل الدرجات كلها في جدول واحد.</p>';
+
+    if (!exGroupPicker && window.FaceGatePicker && $('#exGroupHost')) {
+      var groups = store.listGroups();
+      exGroupPicker = window.FaceGatePicker.mount('#exGroupHost', {
+        id: 'exGroup',
+        title: 'اختار المجموعة',
+        value: groups.length ? groups[0].id : '',
+        placeholder: 'اختار المجموعة',
+        empty: 'مفيش مجموعات لسه. اعملها من «المجاميع» الأول.',
+        options: groups.map(function (g) {
+          return { value: g.id, label: g.name, note: groupDaysText(g) + ' · ' + clockText(g.time) };
+        })
+      });
+    }
+    if (!exDatePicker && window.FaceGatePicker && $('#exDateHost')) {
+      exDatePicker = window.FaceGatePicker.mount('#exDateHost', {
+        id: 'exDate', title: 'تاريخ الامتحان', value: S.dayKey(), options: examDateOptions()
+      });
     }
   }
 
-  function groupFormState() {
-    var picked = $$('#grDays button[aria-pressed="true"]').map(function (b) { return Number(b.dataset.day); });
-    return {
-      id: $('#grId').value || null,
-      name: $('#grName').value.trim(),
-      days: picked,
-      time: $('#grTime').value || null
-    };
+  function clearExamForm() {
+    $('#exId').value = '';
+    $('#exName').value = '';
+    $('#exMax').value = '100';
+    $('#exFormTitle').textContent = 'امتحان جديد';
+    if (exDatePicker) exDatePicker.set(S.dayKey(), true);
   }
 
-  function clearGroupForm() {
-    $('#grId').value = '';
-    $('#grName').value = '';
-    $('#grTime').value = '17:00';
-    $$('#grDays button').forEach(function (b) { b.setAttribute('aria-pressed', 'false'); });
+  /* The grid. One row per student of the group, one number each, and the next
+     row is one Enter away: that is the whole interaction, because the teacher
+     is reading from a pile of papers and typing with one thumb. */
+  function openMarks(examId) {
+    var e = store.examById(examId);
+    if (!e) return;
+    var g = e.groupId ? store.groupById(e.groupId) : null;
+    var list = g ? studentsIn(g.id) : store.listStudents();
+    var marks = store.marksFor(e.id);
+
+    var rows = list.map(function (s) {
+      var v = marks[s.id];
+      return '<label class="mk-row" data-row="' + esc(s.id) + '">' +
+        '<span class="mk-n"><b>' + esc(s.name) + '</b><em>' + esc(s.code) + '</em></span>' +
+        '<span class="mk-v">' +
+          '<input class="mk-in" type="text" inputmode="decimal" enterkeyhint="next" ' +
+            'data-mk="' + esc(s.id) + '" value="' + (v == null ? '' : esc(String(v))) + '" ' +
+            'aria-label="درجة ' + esc(s.name) + '">' +
+          '<em class="mk-of">من ' + esc(String(e.max)) + '</em>' +
+        '</span>' +
+        '</label>';
+    }).join('');
+
+    function head() {
+      var m = store.marksFor(e.id);
+      var n = Object.keys(m).length;
+      return '<div class="mk-h"><div><h2>' + esc(e.name) + '</h2>' +
+        '<p class="mk-sub">' + esc(g ? g.name : 'كل الطلاب') + ' · من ' + esc(String(e.max)) +
+        ' · <span id="mkDone">' + n + '</span> من ' + list.length + ' اتسجلوا</p></div>' +
+        '<button class="x" id="sheetClose" type="button" aria-label="إغلاق">✕</button></div>';
+    }
+
+    $('#sheet').innerHTML = head() +
+      '<div class="mk-list">' + (list.length ? rows
+        : '<p class="rc-done">مفيش طلاب في المجموعة دي.</p>') + '</div>' +
+      '<p class="mk-note">اكتب الدرجة والتالي بيتفتح لوحده. الدرجة اللي أكبر من ' + esc(String(e.max)) + ' مش بتتحسب.</p>';
+
+    lastOpenAt = Date.now();
+    sheetWrap.hidden = false;
+    $('#sheetClose').addEventListener('click', closeSheet);
+
+    var inputs = $$('#sheet .mk-in');
+    inputs.forEach(function (inp, i) {
+      inp.addEventListener('input', function () {
+        var raw = toLatin(inp.value);
+        var v = raw === '' ? null : Number(raw);
+        if (v != null && v > Number(e.max)) {
+          v = Number(e.max);
+          raw = String(v);
+        }
+        inp.value = raw;
+        inp.dataset.ok = (v == null) ? '0' : '1';
+        store.setMark(e.id, inp.dataset.mk, v);
+        var done = document.getElementById('mkDone');
+        if (done) done.textContent = Object.keys(store.marksFor(e.id)).length;
+      });
+      inp.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          var next = inputs[i + 1];
+          if (next) { next.focus(); next.select(); }
+          else inp.blur();
+        }
+      });
+      inp.addEventListener('focus', function () { inp.select(); });
+    });
+
+    // The first row with no mark is where the typing starts.
+    var first = inputs.filter(function (inp) { return !inp.value; })[0] || inputs[0];
+    if (first) setTimeout(function () { first.focus(); }, 220);
   }
 
   function renderMoney() {
@@ -898,7 +1133,7 @@
     var open = a.status === 'new';
     var day = new Date(a.at).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short' });
     return '<div class="alert-row" data-alert="' + esc(a.id) + '">' +
-      (photoUrl(a) ? '<img class="ph" src="' + esc(photoUrl(a)) + '" alt="وش مش متسجل">'
+      (frameUrl(a) ? '<img class="ph" src="' + esc(frameUrl(a)) + '" alt="وش مش متسجل">'
                : '<span class="ph ph-x" aria-hidden="true"></span>') +
       '<span class="al-t"><b>وش مش متسجل</b>' +
         '<em>' + esc(day) + ' · ' + esc(timeOf(a.at)) +
@@ -975,14 +1210,21 @@
   }
 
   function alertCard(g) {
-    var url = g.photoFrom ? photoUrl(g.photoFrom) : '';
+    var url = g.photoFrom ? frameUrl(g.photoFrom) : '';
     var ids = g.ids.join(',');
     var many = g.count > 1;
     return '<article class="al-card" data-group="' + esc(ids) + '">' +
       '<div class="al-ph">' +
-        (url ? '<img src="' + esc(url) + '" alt="وش مش متسجل على الكاميرا">'
+        (url ? '<button class="al-open" type="button" data-frame="' + esc(g.photoFrom.id) + '" ' +
+                 'aria-label="افتح الصورة كاملة">' +
+                 '<img src="' + esc(url) + '" alt="الكادر اللي الكاميرا شافته">' +
+                 '<span class="al-zoom">' +
+                   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">' +
+                   '<circle cx="11" cy="11" r="6.5"></circle><path d="M16 16l4 4M11 8.5v5M8.5 11h5"></path></svg>' +
+                   'الصورة كاملة' +
+                 '</span></button>'
              : '<span class="ph-x" aria-hidden="true"></span>' +
-               '<em class="ph-why">الصورة مش واضحة</em>') +
+               '<em class="ph-why">' + (g.photoFrom && g.photoFrom.frameDropped ? 'الصورة القديمة اتشالت' : 'لسه مفيش صورة') + '</em>') +
       '</div>' +
       '<div class="al-meta"><b>' +
         (many ? 'شافوه ' + g.count + ' مرات' : 'أول مرة') + '</b>' +
@@ -1021,6 +1263,41 @@
     $('#alList').innerHTML = html;
   }
 
+  /* ---------------- the whole frame ----------------
+     One tap on a stranger's picture opens the frame the camera actually saw:
+     the room, not a crop of the face. It is fitted inside the screen so
+     nothing is cut off, and the link opens the file itself, which is what the
+     phone's own pinch-zoom and save work on. */
+  function openFrame(alertId) {
+    var a = store.db.alerts.filter(function (x) { return x.id === alertId; })[0];
+    var url = a ? frameUrl(a) : null;
+    if (!url) return;
+    var at = a.frameAt || a.at;
+    var box = document.getElementById('frameView');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'frameView';
+      box.className = 'fv';
+      box.hidden = true;
+      document.body.appendChild(box);
+      box.addEventListener('click', function (e) {
+        if (e.target === box) box.hidden = true;
+      });
+    }
+    box.innerHTML =
+      '<div class="fv-bar">' +
+        '<div><b>الكادر كامل</b>' +
+        '<em>' + esc(new Date(at).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short' })) +
+          ' · ' + esc(timeOf(at)) + '</em></div>' +
+        '<a class="fv-open" href="' + esc(url) + '" target="_blank" rel="noopener">افتحها لوحدها</a>' +
+        '<button class="x" type="button" id="fvClose" aria-label="إغلاق">✕</button>' +
+      '</div>' +
+      '<div class="fv-pic"><img src="' + esc(url) + '" alt="الكادر اللي الكاميرا شافته"></div>' +
+      '<p class="fv-note">دي الصورة زي ما الكاميرا شافتها، من غير أي قص.</p>';
+    box.hidden = false;
+    document.getElementById('fvClose').addEventListener('click', function () { box.hidden = true; });
+  }
+
   /* ---------------- the stranger decision ----------------
      One place for both halves: the decision is written first, so a failed
      image delete can never cost the teacher his decision. */
@@ -1034,6 +1311,7 @@
       var a = store.db.alerts.filter(function (x) { return x.id === id; })[0];
       if (!a) return;
       if (a.photo) photos.push({ id: id, photo: a.photo });
+      if (a.frame) photos.push({ id: id, photo: a.frame });
       store.resolveAlert(id, status, studentId);
     });
 
@@ -1101,6 +1379,25 @@
 
   var sheetWrap = $('#sheetWrap');
 
+  /* Every mark this student has, newest first, with the average that answers
+     the parent's question in one number. Nothing is stored as a percentage:
+     the mark and the maximum are, so correcting a maximum corrects the rest. */
+  function marksBlock(s) {
+    var rows = store.studentMarks(s.id);
+    if (!rows.length) return '';
+    var avg = store.studentAverage(s.id);
+    return '<p class="sec-t">الدرجات · ' + rows.length + (rows.length === 1 ? ' امتحان' : ' امتحان') + '</p>' +
+      '<div class="mk-hist">' + rows.slice(0, 8).map(function (r) {
+        var d = new Date(String(r.exam.date) + 'T00:00:00');
+        return '<div class="mk-hr"><b>' + esc(r.exam.name) + '</b>' +
+          '<em>' + esc(d.toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short' })) + '</em>' +
+          '<span class="mk-val">' + esc(String(r.value)) + ' <i>/ ' + esc(String(r.exam.max)) + '</i></span>' +
+          '<span class="mk-pct">' + (r.pct == null ? '—' : Math.round(r.pct) + '٪') + '</span></div>';
+      }).join('') + '</div>' +
+      (avg ? '<p class="mk-avg">المتوسط ' + Math.round(avg.pct) + '٪ في ' + avg.count +
+        (avg.count === 1 ? ' امتحان' : ' امتحانات') + '</p>' : '');
+  }
+
   function openStudent(id) {
     var s = store.studentById(id);
     if (!s) return;
@@ -1166,6 +1463,7 @@
         '</span></div>' +
       '</div>' +
 
+      marksBlock(s) +
       '<p class="sec-t">حضور ' + esc(monthLabel(month)) + '</p>' +
       '<div class="cal">' +
         DAYS.map(function (d) { return '<span class="dh">' + d + '</span>'; }).join('') + cal +
@@ -1178,6 +1476,7 @@
         '<button class="btn" id="editStudent" type="button">تعديل البيانات</button>' +
         (wa ? '<a class="btn wa" href="' + esc(wa) + '" target="_blank" rel="noopener">واتساب ولي الأمر</a>' : '') +
         '<button class="btn" id="cardStudent" type="button">بطاقة الطالب</button>' +
+        '<button class="btn" id="exportStudent" type="button" data-export-student="' + esc(s.id) + '">تصدير حضوره</button>' +
         '<button class="btn danger" id="delStudent" type="button">حذف الطالب</button>' +
       '</div>';
 
@@ -1300,7 +1599,7 @@
         '<div class="f full"><label for="fName">الاسم</label>' +
           '<input id="fName" value="' + esc(s ? s.name : '') + '" placeholder="اسم الطالب" autocomplete="off"></div>' +
         '<div class="f"><label for="fGroup">المجموعة</label>' +
-          '<input id="fGroup" value="' + esc(s ? s.group : '') + '" placeholder="مثال: فيزياء · 3 ثانوي"></div>' +
+          groupSelect(s) + '</div>' +
         '<div class="f"><label for="fFee">الشهرية (جنيه)</label>' +
           '<input id="fFee" inputmode="numeric" value="' + esc(s && s.fee && s.fee.amount != null ? s.fee.amount : '') + '" placeholder="مثال: 350"></div>' +
         '<div class="f"><label for="fPhone">تليفون الطالب</label>' +
@@ -1315,14 +1614,7 @@
       '<div class="fields">' +
         '<div class="f"><label for="fConsent">مين وافق على تسجيل وشه</label>' +
           '<input id="fConsent" value="' + esc(s && s.consent ? s.consent.by : '') + '" placeholder="اسم ولي الأمر" autocomplete="off"></div>' +
-        '<div class="f"><label for="fConsentRel">صفته</label>' +
-          '<select id="fConsentRel">' +
-            ['', 'الأب', 'الأم', 'الوصي', 'الجد', 'العم / الخال'].map(function (o) {
-              var cur = s && s.consent ? (s.consent.relation || '') : '';
-              var on = o === cur || (o === '' && !cur) ? ' selected' : '';
-              return '<option value="' + esc(o) + '"' + on + '>' + (o || 'اختار') + '</option>';
-            }).join('') +
-          '</select></div>' +
+        '<div class="f"><label>صفته</label><div id="fRelHost"></div></div>' +
       '</div>' +
 
       '<p class="sec-t">وش الطالب</p>' +
@@ -1337,10 +1629,56 @@
         '<button class="btn primary" id="saveBtn" type="button">حفظ</button>' +
       '</div>';
 
+    /* Every choice in this sheet is ours: no native select anywhere. */
+    mountGroupPicker(s);
+    if (window.FaceGatePicker) {
+      var curRel = s && s.consent ? (s.consent.relation || '') : '';
+      window.FaceGatePicker.mount('#fRelHost', {
+        id: 'fConsentRel',
+        title: 'صفة ولي الأمر',
+        value: curRel,
+        placeholder: 'اختار',
+        empty: 'اختار صفة ولي الأمر',
+        options: ['', 'الأب', 'الأم', 'الوصي', 'الجد', 'العم / الخال'].map(function (o) {
+          return { value: o, label: o || 'اختار' };
+        })
+      });
+    }
+
     lastOpenAt = Date.now();
     modalWrap.hidden = false;
     $('#cancelBtn').addEventListener('click', closeModal);
     $('#saveBtn').addEventListener('click', function () { save(id); });
+  }
+
+  /* A student belongs to a group that exists, not to a name typed twice with
+     two spellings: the timetable counts a group by its id, and a typo would
+     quietly leave him expected nowhere. Groups are made in the groups view,
+     and this list is the same list. */
+  function groupSelect(s) {
+    return '<div id="fGroupHost"></div>';
+  }
+
+  /* The picker's own list: every group that exists, with the days and time on
+     the row so the teacher recognises it without opening another screen. */
+  function groupPickerOptions() {
+    var opts = [{ value: '', label: 'من غير مجموعة', note: 'مش بيتحسب في ميعاد أي مجموعة' }];
+    store.listGroups().forEach(function (g) {
+      opts.push({ value: g.id, label: g.name, note: groupDaysText(g) + ' · ' + clockText(g.time) });
+    });
+    return opts;
+  }
+
+  function mountGroupPicker(s) {
+    if (!window.FaceGatePicker) return null;
+    return window.FaceGatePicker.mount('#fGroupHost', {
+      id: 'fGroup',
+      title: 'اختار المجموعة',
+      value: s && s.groupId ? s.groupId : '',
+      placeholder: 'من غير مجموعة',
+      empty: 'مفيش مجموعات لسه. اعملها من «المجاميع» الأول.',
+      options: groupPickerOptions()
+    });
   }
 
   /* Where a face gets taken, said once, in the sheet's own voice. */
@@ -1421,9 +1759,12 @@
     if (!name) { toast('اكتب اسم الطالب'); return; }
 
     var feeRaw = $('#fFee').value.trim();
+    var gid = $('#fGroup').value || '';
+    var grp = gid ? store.groupById(gid) : null;
     var data = {
       name: name,
-      group: $('#fGroup').value.trim(),
+      groupId: grp ? grp.id : null,
+      group: grp ? grp.name : '',
       phone: $('#fPhone').value.trim(),
       parentPhone: $('#fParent').value.trim(),
       address: $('#fAddr').value.trim(),
@@ -1559,125 +1900,140 @@
       return;
     }
 
-    var roll = t.closest('[data-roll]');
-    if (roll) {
+    var groll = t.closest('[data-gproll]');
+    if (groll) {
       e.stopPropagation();
-      openRollCall(roll.dataset.roll);
+      openGroupRoll(groll.dataset.gproll);
       return;
     }
 
-    var sc = t.closest('[data-scancel]');
-    if (sc) {
+    var gpedit = t.closest('[data-gpedit]');
+    if (gpedit) {
       e.stopPropagation();
-      store.setSessionStatus(sc.dataset.scancel, 'cancelled');
-      toast('الحصة اتلغت، ومش هتتحسب غياب لحد');
-      render();
-      return;
-    }
-    var so = t.closest('[data-sopen]');
-    if (so) {
-      e.stopPropagation();
-      store.setSessionStatus(so.dataset.sopen, 'open');
-      render();
-      return;
-    }
-    var sd = t.closest('[data-sdel]');
-    if (sd) {
-      e.stopPropagation();
-      store.removeSession(sd.dataset.sdel);
-      render();
-      return;
-    }
-    var sm = t.closest('[data-smove]');
-    if (sm) {
-      e.stopPropagation();
-      var sess = store.sessionById(sm.dataset.smove);
-      if (!sess) return;
-      movingId = sess.id;
-      $('#sxGroup').value = sess.groupId || '';
-      $('#sxDate').value = sess.day;
-      $('#sxTime').value = sess.time || '17:00';
-      $('#sxAdd').textContent = 'انقل الحصة هنا';
-      toast('اختار اليوم والوقت الجديد، وبعدها دوس انقل الحصة');
-      return;
-    }
-
-    var gs = t.closest('#grSave');
-    if (gs) {
-      e.stopPropagation();
-      var st = groupFormState();
-      if (!st.name) { toast('اكتب اسم المجموعة الأول'); return; }
-      if (st.id) store.updateGroup(st.id, { name: st.name, days: st.days, time: st.time });
-      else store.addGroup(st);
-      clearGroupForm();
-      toast('المجموعة اتحفظت');
-      render();
-      return;
-    }
-    var gc = t.closest('#grClear');
-    if (gc) { e.stopPropagation(); clearGroupForm(); return; }
-    var ge = t.closest('[data-gredit]');
-    if (ge) {
-      e.stopPropagation();
-      var g = store.groupById(ge.dataset.gredit);
-      if (!g) return;
-      $('#grId').value = g.id;
-      $('#grName').value = g.name;
-      $('#grTime').value = g.time || '17:00';
-      $$('#grDays button').forEach(function (b) {
-        b.setAttribute('aria-pressed', (g.days || []).indexOf(Number(b.dataset.day)) >= 0 ? 'true' : 'false');
+      var eg = store.groupById(gpedit.dataset.gpedit);
+      if (!eg) return;
+      $('#gpId').value = eg.id;
+      $('#gpName').value = eg.name;
+      setGroupTime(eg.time);
+      $('#gpFormTitle').textContent = 'تعديل ' + eg.name;
+      $$('#gpDays button').forEach(function (b) {
+        b.setAttribute('aria-pressed', (eg.days || []).indexOf(Number(b.dataset.gpday)) >= 0 ? 'true' : 'false');
       });
+      var panel = $('#gpFormPanel');
+      if (panel && panel.scrollIntoView) panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
-    var gd = t.closest('[data-grdel]');
-    if (gd) {
+
+    var gpdel = t.closest('[data-gpdel]');
+    if (gpdel) {
       e.stopPropagation();
-      var gg = store.groupById(gd.dataset.grdel);
-      if (!gg) return;
-      var inGroup = store.listStudents().filter(function (x) { return x.groupId === gg.id; });
+      var dg = store.groupById(gpdel.dataset.gpdel);
+      if (!dg) return;
+      var members = studentsIn(dg.id);
       askConfirm({
-        title: 'حذف مجموعة ' + gg.name,
-        sub: 'المواعيد المتكررة بتاعتها هتتشال من الجدول.',
+        title: 'حذف مجموعة ' + dg.name,
+        sub: 'المجموعة هتتشال، ومواعيدها مش هتاخد حضور تاني.',
         rows: [
-          { k: 'المجموعة', from: gg.name },
-          { k: 'الطلاب', from: inGroup.length ? inGroup.length + ' طالب هيرجعوا من غير مجموعة' : 'مفيش طلاب' },
-          { k: 'مواعيدها', from: (gg.days || []).length + ' يوم في الأسبوع' }
+          { k: 'المجموعة', from: dg.name },
+          { k: 'أيامها', from: groupDaysText(dg) },
+          { k: 'طلابها', from: members.length ? members.length + ' طالب هيرجعوا من غير مجموعة' : 'مفيش طلاب' }
         ],
         ok: 'أيوه، احذفها',
         tone: 'danger',
         run: function () {
-          store.removeGroup(gg.id);
-          toast('المجموعة اتشالت، والطلاب بقوا من غير مجموعة');
+          store.removeGroup(dg.id);
+          if ($('#gpId').value === dg.id) clearGroupForm();
+          toast('المجموعة اتشالت');
           render();
         }
       });
       return;
     }
-    var dayBtn = t.closest('#grDays button');
-    if (dayBtn) {
+
+    var gpday = t.closest('#gpDays button');
+    if (gpday) {
       e.stopPropagation();
-      dayBtn.setAttribute('aria-pressed', dayBtn.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
+      gpday.setAttribute('aria-pressed', gpday.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
       return;
     }
-    var sa = t.closest('#sxAdd');
-    if (sa) {
+
+    var gpsave = t.closest('#gpSave');
+    if (gpsave) {
       e.stopPropagation();
-      var day2 = $('#sxDate').value, time2 = $('#sxTime').value;
-      if (!day2 || !time2) { toast('اختار اليوم والوقت'); return; }
-      if (movingId) {
-        store.moveSession(movingId, day2, time2);
-        movingId = null;
-        $('#sxAdd').textContent = 'ضيف حصة';
-        toast('الحصة اتأجلت لليوم ده');
-      } else {
-        var gid = $('#sxGroup').value;
-        if (!gid) { toast('اعمل مجموعة الأول'); return; }
-        store.addSession({ groupId: gid, day: day2, time: time2 });
-        toast('اتضافت حصة زيادة');
-      }
+      var st = groupFormState();
+      if (!st.name) { toast('اكتب اسم المجموعة الأول'); $('#gpName').focus(); return; }
+      if (!st.days.length) { toast('اختار يوم واحد على الأقل'); return; }
+      var clash = store.listGroups().filter(function (g) {
+        return g.id !== st.id && g.time === st.time &&
+          (g.days || []).some(function (d) { return st.days.indexOf(d) >= 0; });
+      });
+      if (st.id) store.updateGroup(st.id, { name: st.name, days: st.days, time: st.time });
+      else store.addGroup(st);
+      clearGroupForm();
+      toast(clash.length
+        ? 'اتحفظت · فيه ' + clash.length + ' مجموعة معاها في نفس الميعاد'
+        : 'المجموعة اتحفظت');
       render();
       return;
     }
+
+    var gpclear = t.closest('#gpClear');
+    if (gpclear) { e.stopPropagation(); clearGroupForm(); return; }
+
+    var mkBtn = t.closest('[data-marks]');
+    if (mkBtn) {
+      e.stopPropagation();
+      openMarks(mkBtn.dataset.marks);
+      return;
+    }
+
+    var exDel = t.closest('[data-exdel]');
+    if (exDel) {
+      e.stopPropagation();
+      var xe = store.examById(exDel.dataset.exdel);
+      if (!xe) return;
+      var nMarks = Object.keys(store.marksFor(xe.id)).length;
+      askConfirm({
+        title: 'حذف ' + xe.name,
+        sub: 'الامتحان ودرجاته هيتشالوا خالص.',
+        rows: [{ k: 'الامتحان', from: xe.name }, { k: 'الدرجات', from: nMarks ? nMarks + ' درجة' : 'مفيش درجات' }],
+        ok: 'أيوه، احذفه',
+        tone: 'danger',
+        run: function () { store.removeExam(xe.id); toast('الامتحان اتشال'); render(); }
+      });
+      return;
+    }
+
+    var exSave = t.closest('#exSave');
+    if (exSave) {
+      e.stopPropagation();
+      var nm = $('#exName').value.trim();
+      var gid = $('#exGroup') ? $('#exGroup').value : '';
+      var mx = toLatin($('#exMax').value);
+      if (!nm) { toast('اكتب اسم الامتحان'); $('#exName').focus(); return; }
+      if (!gid) { toast('اختار المجموعة الأول'); return; }
+      if (!mx || Number(mx) <= 0) { toast('اكتب الدرجة من كام'); return; }
+      var made = store.addExam({
+        name: nm,
+        groupId: gid,
+        date: $('#exDate') ? $('#exDate').value : S.dayKey(),
+        max: Number(mx)
+      });
+      clearExamForm();
+      render();
+      toast('الامتحان اتحفظ', 'ادخل الدرجات');
+      if (made) openMarks(made.id);
+      return;
+    }
+
+    var exClear = t.closest('#exClear');
+    if (exClear) { e.stopPropagation(); clearExamForm(); return; }
+
+    var exG = t.closest('[data-export-group]');
+    if (exG) { e.stopPropagation(); exportGroup(exG.dataset.exportGroup); return; }
+
+    var exS = t.closest('[data-export-student]');
+    if (exS) { e.stopPropagation(); exportStudent(exS.dataset.exportStudent); return; }
 
     var pres = t.closest('[data-present]');
     if (pres) {
@@ -1686,6 +2042,13 @@
       store.markAttendance(pres.dataset.present);
       toast('اتسجل حضور ' + (p ? p.name : ''));
       render();
+      return;
+    }
+
+    var frameBtn = t.closest('[data-frame]');
+    if (frameBtn) {
+      e.stopPropagation();
+      openFrame(frameBtn.dataset.frame);
       return;
     }
 
@@ -1826,6 +2189,55 @@
     reader.readAsText(f);
   });
 
+  /* ---------------- excel (csv) export ----------------
+     A parent who disputes an absence wants a sheet, not a screen. Three
+     ranges, one format: a group for a month, one student for a month, and the
+     whole centre for a month (the attendance view's own button). UTF-8 with a
+     BOM and CRLF line endings is what makes Excel open the Arabic names and
+     the numbers correctly instead of showing mojibake. */
+  function attendanceRows(students, from, to) {
+    var rows = [['الاسم', 'الكود', 'المجموعة', 'اليوم', 'الحالة', 'الوقت', 'الطريقة']];
+    var day = new Date(from + 'T00:00:00');
+    var end = new Date(to + 'T00:00:00');
+    students.forEach(function (s) {
+      var g = s.groupId ? store.groupById(s.groupId) : null;
+      while (day <= end) {
+        var key = S.dayKey(day);
+        var rec = store.attendanceOn(s.id, key);
+        var meets = g && (g.days || []).indexOf(day.getDay()) >= 0;
+        if (rec) {
+          rows.push([s.name, s.code, (g && g.name) || s.group || '',
+            key, rec.state === 'excused' ? 'بعذر' : 'حاضر',
+            timeOf(rec.at), rec.via === 'face' ? 'الكاميرا' : rec.via === 'teacher' ? 'المستر' : (rec.via || '')]);
+        } else if (meets && key <= S.dayKey()) {
+          rows.push([s.name, s.code, (g && g.name) || s.group || '', key, 'غايب', '', '']);
+        }
+        day.setDate(day.getDate() + 1);
+      }
+      day = new Date(from + 'T00:00:00');
+    });
+    return rows;
+  }
+
+  function monthRange(mk) {
+    var last = daysInMonth(mk);
+    return { from: mk + '-01', to: mk + '-' + String(last).padStart(2, '0') };
+  }
+
+  function exportGroup(groupId) {
+    var g = store.groupById(groupId);
+    var r = monthRange(month);
+    var rows = attendanceRows(studentsIn(groupId), r.from, r.to);
+    download('حضور-' + (g ? g.name : 'مجموعة') + '-' + month + '.csv', rows);
+  }
+
+  function exportStudent(studentId) {
+    var s = store.studentById(studentId);
+    if (!s) return;
+    var r = monthRange(month);
+    download('حضور-' + s.name + '-' + month + '.csv', attendanceRows([s], r.from, r.to));
+  }
+
   /* ---------------- excel (csv) export ---------------- */
 
   function download(filename, rows) {
@@ -1897,7 +2309,7 @@
   function showStrangerPopup(alertId) {
     var a = store.db.alerts.filter(function (x) { return x.id === alertId; })[0];
     if (!a) return;
-    var url = photoUrl(a);
+    var url = frameUrl(a);
     popup.innerHTML =
       '<div class="pp-ph">' + (url ? '<img src="' + esc(url) + '" alt="">' : '') + '</div>' +
       '<div class="pp-t"><b>في حد واقف على الكاميرا مش متسجل</b>' +
@@ -1979,6 +2391,27 @@
     dot.title = sync.state.error || txt.textContent;
   }
 
+  /* A mark that arrived on this screen a moment ago, so the row can say so
+     instead of looking like it was always there. */
+  function isFresh(studentId) {
+    return !!fresh[studentId] && (Date.now() - fresh[studentId] < 12000);
+  }
+
+  function onLive(addedRows, added, changed) {
+    var now = Date.now();
+    (addedRows || []).forEach(function (r) {
+      if (r && r.studentId) fresh[r.studentId] = now;
+      if (r && r.id && r.status === 'new') fresh['alert_' + r.id] = now;
+    });
+    if (!added && !changed) return;
+    var dot = $('#syncDot');
+    if (dot) {
+      dot.dataset.live = '1';
+      setTimeout(function () { dot.dataset.live = '0'; }, 3500);
+    }
+    render();
+  }
+
   function bootSync() {
     if (!sync) { paintSync(); return; }
     paintSync();
@@ -1996,12 +2429,19 @@
       paintSync();
     }).then(paintSync);
     setInterval(paintSync, 1500);
+    /* While this screen is open it asks for today's marks and the strangers
+       still waiting, every three seconds. That is the difference between a
+       student being marked and a teacher seeing that he was: without it the
+       dashboard only learns about the door when somebody reloads it. */
+    setInterval(function () { if (sync && sync.live) sync.live(onLive); }, 3000);
   }
 
   window.FaceGateAdmin = {
     store: store,
     setView: setView,
-    openRollCall: openRollCall,
+    openGroupRoll: openGroupRoll,
+    openMarks: openMarks,
+    __openFrame: openFrame,
     openCard: openCard,
     askConfirm: askConfirm,
     setMonth: function (mk) { month = mk; render(); },

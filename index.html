@@ -7,6 +7,7 @@
 <title>FaceGate — لوحة المستر</title>
 <link rel="icon" href="assets/icons/icon-192.png">
 <link rel="stylesheet" href="assets/css/fonts.css">
+<link rel="stylesheet" href="assets/css/picker.css">
 <link rel="stylesheet" href="assets/css/admin.css">
 </head>
 <body>
@@ -34,9 +35,13 @@
         <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="5" width="17" height="15" rx="3"></rect><path d="M3.5 10h17M8 3.5v3M16 3.5v3M9 14.5l2 2 4-4"></path></svg>
         الحضور
       </button>
-      <button type="button" data-view="schedule">
-        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"></path><circle cx="18.5" cy="17" r="2"></circle></svg>
-        الجدول
+      <button type="button" data-view="groups">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="8" cy="9" r="2.6"></circle><circle cx="16" cy="9" r="2.6"></circle><path d="M3.5 19c.6-2.6 2.4-4 4.5-4s3.9 1.4 4.5 4M12.6 15.3c.9-.5 2-.8 3.4-.8 2.1 0 3.9 1.4 4.5 4"></path></svg>
+        المجاميع
+      </button>
+      <button type="button" data-view="exams">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 4h9l4 4v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"></path><path d="M9 12l2 2 4-4"></path></svg>
+        الامتحانات
       </button>
       <button type="button" data-view="money">
         <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="6" width="18" height="12" rx="3"></rect><circle cx="12" cy="12" r="2.4"></circle></svg>
@@ -144,36 +149,75 @@
         </div>
       </section>
 
-      <section class="view" data-view="schedule">
-        <div class="panel">
-          <div class="panel-h">
-            <b>حصة لكل يوم</b>
-            <div style="display:flex;gap:7px;align-items:center">
-              <button class="btn sm ghost" id="wkPrev" type="button">الأسبوع اللي فات</button>
-              <span id="wkLabel">—</span>
-              <button class="btn sm ghost" id="wkNext" type="button">الأسبوع الجاي</button>
-            </div>
-          </div>
-          <div class="sx-add">
-            <select id="sxGroup" class="inp"></select>
-            <select id="sxDate" class="inp"></select>
-            <select id="sxTime" class="inp"></select>
-            <button class="btn sm primary" id="sxAdd" type="button">ضيف حصة</button>
-          </div>
-          <div class="week" id="wkGrid"></div>
-          <p class="hint" style="padding:0 16px 14px">كل حصة لوحدها: تلغيها أو تأجلها أو تضيف حصة زيادة، والمواعيد الأصلية بتفضل زي ما هي.</p>
-        </div>
+      <section class="view" data-view="groups">
+        <div id="gpNow"></div>
 
         <div class="panel">
-          <div class="panel-h"><b>المجموعات</b><span id="grCount">—</span></div>
-          <div id="grList"></div>
-          <div class="gr-form">
-            <input class="inp" id="grName" placeholder="اسم المجموعة" autocomplete="off">
-            <div class="gr-days" id="grDays"></div>
-            <select class="inp" id="grTime"></select>
-            <button class="btn sm primary" id="grSave" type="button">حفظ المجموعة</button>
-            <button class="btn sm ghost" id="grClear" type="button">جديد</button>
-            <input type="hidden" id="grId">
+          <div class="panel-h">
+            <b>المجاميع</b>
+            <span id="gpCount">—</span>
+          </div>
+          <div id="gpList"></div>
+        </div>
+
+        <div class="panel" id="gpFormPanel">
+          <div class="panel-h"><b id="gpFormTitle">مجموعة جديدة</b><span>اسم · ميعاد · أيام</span></div>
+          <div class="gp-form">
+            <input type="hidden" id="gpId">
+            <label class="gp-f">
+              <span>اسم المجموعة</span>
+              <input id="gpName" type="text" placeholder="مثال: فيزياء ٣ ثانوي" autocomplete="off">
+            </label>
+            <div class="gp-f">
+              <span>ميعاد البداية</span>
+              <div id="gpTimeHost"></div>
+            </div>
+            <div class="gp-f">
+              <span>أيام المجموعة</span>
+              <div class="gp-days" id="gpDays"></div>
+            </div>
+            <div class="gp-acts">
+              <button class="btn primary" id="gpSave" type="button">احفظ المجموعة</button>
+              <button class="btn ghost" id="gpClear" type="button">جديد</button>
+            </div>
+            <p class="gp-hint">لما يوم من الأيام دي ييجي وميعادها يدق، الحضور بيتسجل على المجموعة دي لوحده — من غير ما تختار حاجة.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="view" data-view="exams">
+        <div id="exStats"></div>
+
+        <div class="panel">
+          <div class="panel-h"><b>الامتحانات</b><span id="exCount">—</span></div>
+          <div id="exList"></div>
+        </div>
+
+        <div class="panel" id="exFormPanel">
+          <div class="panel-h"><b id="exFormTitle">امتحان جديد</b><span>اسم · ميعاد · مجموعة · من كام</span></div>
+          <div class="ex-form">
+            <input type="hidden" id="exId">
+            <label class="gp-f">
+              <span>اسم الامتحان</span>
+              <input id="exName" type="text" placeholder="مثال: امتحان الفصل الأول" autocomplete="off">
+            </label>
+            <div class="gp-f">
+              <span>المجموعة</span>
+              <div id="exGroupHost"></div>
+            </div>
+            <div class="gp-f">
+              <span>تاريخ الامتحان</span>
+              <div id="exDateHost"></div>
+            </div>
+            <label class="gp-f">
+              <span>الدرجة من كام</span>
+              <input id="exMax" type="text" inputmode="numeric" value="100" autocomplete="off">
+            </label>
+            <div class="gp-acts">
+              <button class="btn primary" id="exSave" type="button">احفظ الامتحان</button>
+              <button class="btn ghost" id="exClear" type="button">جديد</button>
+            </div>
+            <p class="gp-hint">تقدر تضيف امتحانات قديمة بنفس الطريقة وتدخل درجاتها، وكل امتحان بياخد درجاته لوحده.</p>
           </div>
         </div>
       </section>
@@ -242,6 +286,7 @@
 <script src="assets/js/photos.js"></script>
 <script src="assets/js/vendor/qrcode.js"></script>
 <script src="assets/js/insights.js"></script>
+<script src="assets/js/picker.js"></script>
 <script src="assets/js/admin.js"></script>
 </body>
 </html>
