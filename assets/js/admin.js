@@ -153,7 +153,7 @@
     overview: ['نظرة عامة', 'اللي بيحصل النهاردة'],
     students: ['الطلاب', 'كل طالب ببياناته وكوده'],
     attendance: ['الحضور', 'مين جه ومين غاب في الشهر'],
-    groups: ['المجاميع', 'اسم وميعاد وأيام، والحضور بيتاخد لوحده'],
+    groups: ['المجاميع', 'اسم وميعاد وأيام، بتنظّم الطلاب والحسابات'],
     exams: ['الامتحانات', 'درجات الطلاب في كل امتحان، ومتوسط كل واحد'],
     money: ['الفلوس', 'المدفوع والمش مدفوع على كل طالب'],
     alerts: ['دخلاء', 'أوش الكاميرا مش عارفاها، مستنية قرارك']
@@ -476,7 +476,6 @@
       return '<tr data-student="' + esc(s.id) + '"' + (isFresh(s.id) ? ' class="is-new"' : '') + '>' +
         '<td class="name">' + esc(s.name) +
           (faceState(s) === 'legacy' ? ' <span class="tag warn" title="الوش متسجل بمحرك قديم ومش بيتقارن بالجديد">الوش محتاج يتسجل تاني</span>' : '') +
-          (a.offWindow ? ' <span class="tag warn" title="جه في ميعاد مجموعة تانية">برّه ميعاده</span>' : '') +
         '</td>' +
         '<td><span class="code">' + esc(s.code) + '</span></td>' +
         '<td class="dim">' + esc((a.groupId && store.groupById(a.groupId) ? store.groupById(a.groupId).name : s.group) || '—') + '</td>' +
@@ -679,71 +678,44 @@
     return studentsIn(groupId).filter(function (s) { return !!store.attendanceOn(s.id, day); });
   }
 
-  /* The one card the teacher opens the page for: which group has the room
-     right now, how many of it have arrived, and the one tap that matters. */
-  function paintNow(now) {
-    var box = $('#gpNow');
+  /* What the page says at the top: which groups meet today and how many of
+     each have come. It is a summary, not a gate — attendance is taken for
+     every student the moment he is recognised, at any hour, so there is
+     nothing here to wait for and nothing to be "current". */
+  function paintToday(now) {
+    var box = $('#gpToday');
     if (!box) return;
     var today = S.dayKey(now);
-    var current = store.currentGroups(now);
-
-    if (current.length) {
-      var head = current[current.length - 1];
-      var g = head.group;
+    var meeting = store.groupsMeetingOn(today);
+    var rows = meeting.map(function (g) {
       var here = studentsIn(g.id);
       var came = cameOn(g.id, today);
-      var left = Math.max(0, here.length - came.length);
-      var pct = here.length ? Math.round(came.length * 100 / here.length) : 0;
-      box.innerHTML =
-        '<div class="now" data-on="1">' +
-          '<div class="now-h">' +
-            '<span class="now-k"><i></i>دلوقتي</span>' +
-            '<b>' + esc(g.name) + '</b>' +
-            '<em>' + minsClock(head.start) + ' — ' + minsClock(head.end) + '</em>' +
-          '</div>' +
-          (current.length > 1
-            ? '<p class="now-more">' + (current.length === 2 ? 'فيه مجموعة تانية بنفس الميعاد'
-                : 'فيه ' + (current.length - 1) + ' مجموعات تانية بنفس الميعاد') +
-              ' — الطالب بيتحسب على مجموعته هو.</p>' : '') +
-          '<div class="now-n"><b>' + came.length + '</b><span>من ' + here.length + ' حضروا</span></div>' +
-          '<div class="now-bar"><i style="width:' + pct + '%"></i></div>' +
-          '<div class="now-acts">' +
-            '<button class="btn sm primary" type="button" data-gproll="' + esc(g.id) + '">' +
-              (left ? 'لسه ' + left + ' مجابوش' : 'الكل جه') + '</button>' +
-            '<button class="btn sm ghost" type="button" data-gpedit="' + esc(g.id) + '">تعديل المجموعة</button>' +
-          '</div>' +
-        '</div>';
-      return;
-    }
-
-    var next = store.nextGroup(now);
-    var when = '';
-    if (next) {
-      var nd = new Date(next.day + 'T00:00:00');
-      var sameDay = next.day === today;
-      when = (sameDay ? 'النهاردة' : dayWord(nd.getDay()) + ' ' + Number(next.day.slice(8))) +
-        ' · ' + minsClock(next.start) + ' · ' + next.group.name;
-    }
+      return '<span class="today-g">' +
+        '<b>' + esc(g.name) + '</b>' +
+        '<em>' + esc(clockText(g.time)) + ' · ' + came.length + ' من ' + here.length + ' حضروا</em>' +
+        '</span>';
+    }).join('');
     box.innerHTML =
-      '<div class="now" data-on="0">' +
-        '<div class="now-h"><span class="now-k">دلوقتي</span><b>مفيش مجموعة</b>' +
-          '<em>' + (when ? 'الجاية ' + esc(when) : 'مفيش مواعيد متسجلة') + '</em></div>' +
-        '<p class="now-p">' + (store.listGroups().length
-          ? 'الحضور بيتسجل على المجموعة اللي وقتها. أول ما ميعاد مجموعة ييجي، هي اللي هتتاخد لوحدها.'
-          : 'اعمل مجموعة الأول: اسمها، وميعادها، وأيامها.') + '</p>' +
+      '<div class="today" data-empty="' + (meeting.length ? '0' : '1') + '">' +
+        '<div class="today-h">' +
+          '<span class="today-k">النهاردة</span>' +
+          '<b>' + esc(now.toLocaleDateString('ar-EG-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long' })) + '</b>' +
+          '<em>' + (meeting.length ? meeting.length + (meeting.length === 1 ? ' مجموعة' : ' مجموعات') : 'مفيش مجموعات النهاردة') + '</em>' +
+        '</div>' +
+        (rows ? '<div class="today-list">' + rows + '</div>' : '') +
+        '<p class="today-p">الحضور بيتسجل لكل طالب أول ما الكاميرا تعرفه، في أي وقت. المجموعة بتنظّم الطلاب وحساباتهم، ومش شرط لحضور حد.</p>' +
       '</div>';
   }
 
-  function groupCard(g, current, today) {
+  function groupCard(g, today) {
     var here = studentsIn(g.id);
     var came = cameOn(g.id, today);
-    var isNow = current.some(function (c) { return c.group.id === g.id; });
     var meetsToday = store.groupsMeetingOn(today).some(function (x) { return x.id === g.id; });
-    return '<article class="gp-card"' + (isNow ? ' data-now="1"' : '') + '>' +
+    return '<article class="gp-card">' +
       '<div class="gp-time"><b>' + esc(clockText(g.time).replace(/\s?[صم]$/, '')) + '</b>' +
         '<em>' + esc((clockText(g.time).match(/[صم]$/) || [''])[0]) + '</em></div>' +
       '<div class="gp-main">' +
-        '<b>' + esc(g.name) + (isNow ? ' <span class="gp-now">دلوقتي</span>' : '') + '</b>' +
+        '<b>' + esc(g.name) + '</b>' +
         '<span class="gp-days">' + esc(groupDaysText(g)) + '</span>' +
         '<span class="gp-meta">' + here.length + ' طالب' +
           (meetsToday ? ' · ' + came.length + ' حضروا النهاردة' : '') + '</span>' +
@@ -761,18 +733,13 @@
 
   function paintGroups(now) {
     var today = S.dayKey(now);
-    var current = store.currentGroups(now);
     var groups = store.listGroups();
     $('#gpCount').textContent = groups.length
       ? groups.length + (groups.length === 1 ? ' مجموعة' : ' مجموعات') : 'لسه مفيش مجموعات';
 
-    // The group with the room first, then the ones meeting today, then the rest.
+    // The ones meeting today first, then the rest, then by time.
     var meetings = store.groupsMeetingOn(today).map(function (g) { return g.id; });
-    var order = function (g) {
-      if (current.some(function (c) { return c.group.id === g.id; })) return 0;
-      if (meetings.indexOf(g.id) >= 0) return 1;
-      return 2;
-    };
+    var order = function (g) { return meetings.indexOf(g.id) >= 0 ? 0 : 1; };
     var list = groups.slice().sort(function (x, y) {
       var d = order(x) - order(y);
       if (d) return d;
@@ -784,7 +751,7 @@
     });
 
     $('#gpList').innerHTML = list.length
-      ? list.map(function (g) { return groupCard(g, current, today); }).join('')
+      ? list.map(function (g) { return groupCard(g, today); }).join('')
       : '<p class="empty">لسه مفيش مجموعات. اكتب اسم المجموعة وميعادها وأيامها تحت، وهتبقى هي اللي بتاخد الحضور.</p>';
   }
 
@@ -837,7 +804,7 @@
 
   function renderGroups() {
     var now = new Date();
-    paintNow(now);
+    paintToday(now);
     paintGroups(now);
     paintGroupForm();
   }
@@ -870,7 +837,7 @@
         '<span class="code dim">' + esc(s.code) + '</span><span class="sp"></span>' +
         '<span class="rc-when">' + (rec && rec.state === 'excused' ? 'بعذر'
           : (rec ? timeOf(rec.at) : '')) +
-          (rec && rec.offWindow ? ' · برّه ميعاده' : '') + '</span></div>';
+          '</span></div>';
     }).join('');
 
     $('#sheet').innerHTML =

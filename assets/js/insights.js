@@ -266,9 +266,12 @@
     var todayKey = ymd(now);
     today.forEach(function (g) {
       groupToday[g.id] = 1;
-      var w = (typeof store.groupWindow === 'function') ? store.groupWindow(g, day) : null;
-      var done = day < todayKey || (day === todayKey && (!w || nowMin >= w.end));
-      groupEnded[g.id] = done;
+      /* A student is late, not absent, until his group's start time has gone
+         by. One clock comparison, no window: the group's time is a fact about
+         his evening, not a gate on the door. */
+      var start = /^(\d{1,2}):(\d{2})$/.exec(String(g.time || ''));
+      var at = start ? Number(start[1]) * 60 + Number(start[2]) : 0;
+      groupEnded[g.id] = day < todayKey || (day === todayKey && nowMin >= at);
     });
 
     var absent = [], away = [], owes = [], call = [], notYet = [];

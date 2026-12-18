@@ -22,7 +22,8 @@ project.
 
 ## What is in here
 
-Students, groups (a name, a start time and weekdays — the group whose time it is
-takes the attendance), the month's attendance, fees, strangers, and exams with a
-per-group marks grid. The store and its Firebase mirror are the same files the
+Students, groups (a name, a start time and weekdays, for organising students
+and their counts — attendance is taken for every student the moment the camera
+recognises him, at any hour), the month's attendance, fees, strangers, and exams
+with a per-group marks grid. The store and its Firebase mirror are the same files the
 kiosk uses.

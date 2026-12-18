@@ -567,34 +567,38 @@ a{color:inherit}
 
 /* --- المجاميع: اسم وميعاد وأيام، والحضور بيتاخد لوحده --- */
 
-.now{
+.today{
   margin:0 0 14px;padding:16px 16px 15px;border-radius:18px;position:relative;overflow:hidden;
   background:radial-gradient(120% 100% at 100% 0%,rgba(198,242,78,.13),rgba(198,242,78,0) 62%),var(--card);
   border:1px solid rgba(198,242,78,.26);
 }
-.now[data-on="0"]{background:var(--card);border-color:var(--line)}
-.now-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:9px}
-.now-k{
+.today[data-on="0"]{background:var(--card);border-color:var(--line)}
+.today-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:9px}
+.today-k{
   display:inline-flex;align-items:center;gap:6px;
   font-size:10.5px;font-weight:700;letter-spacing:.02em;
   color:var(--lime);background:rgba(198,242,78,.13);
   border-radius:999px;padding:4px 10px;
 }
-.now-k i{width:6px;height:6px;border-radius:50%;background:var(--lime);animation:nowPulse 2.1s infinite}
-.now[data-on="0"] .now-k{color:var(--ink-3);background:rgba(255,255,255,.06)}
-.now[data-on="0"] .now-k i{background:var(--ink-4);animation:none}
-.now-h b{font-size:19px;font-weight:700;letter-spacing:-.012em}
-.now-h em{font-style:normal;font-size:11.5px;color:var(--ink-3);margin-inline-start:auto;font-variant-numeric:tabular-nums}
-.now-n{display:flex;align-items:baseline;gap:7px;margin-top:14px}
-.now-n b{font-size:31px;font-weight:700;line-height:.95;letter-spacing:-.025em}
-.now-n span{font-size:12px;color:var(--ink-2)}
-.now-bar{height:6px;border-radius:99px;background:rgba(255,255,255,.08);margin-top:10px;overflow:hidden}
-.now-bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--lime),#E9FFA6);transition:width .55s var(--ease)}
-.now-acts{display:flex;gap:7px;margin-top:14px;flex-wrap:wrap}
-.now-acts .btn{height:34px;border-radius:10px}
-.now-more{margin:10px 0 0;font-size:11.5px;line-height:1.6;color:var(--amber)}
-.now-p{margin:11px 0 0;font-size:12.5px;line-height:1.7;color:var(--ink-2);max-width:48ch}
-@keyframes nowPulse{
+.today-k i{width:6px;height:6px;border-radius:50%;background:var(--lime);animation:todayPulse 2.1s infinite}
+.today[data-on="0"] .today-k{color:var(--ink-3);background:rgba(255,255,255,.06)}
+.today[data-on="0"] .today-k i{background:var(--ink-4);animation:none}
+.today-h b{font-size:19px;font-weight:700;letter-spacing:-.012em}
+.today-h em{font-style:normal;font-size:11.5px;color:var(--ink-3);margin-inline-start:auto;font-variant-numeric:tabular-nums}
+.today-n{display:flex;align-items:baseline;gap:7px;margin-top:14px}
+.today-n b{font-size:31px;font-weight:700;line-height:.95;letter-spacing:-.025em}
+.today-n span{font-size:12px;color:var(--ink-2)}
+.today-bar{height:6px;border-radius:99px;background:rgba(255,255,255,.08);margin-top:10px;overflow:hidden}
+.today-bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--lime),#E9FFA6);transition:width .55s var(--ease)}
+.today-acts{display:flex;gap:7px;margin-top:14px;flex-wrap:wrap}
+.today-acts .btn{height:34px;border-radius:10px}
+.today-more{margin:10px 0 0;font-size:11.5px;line-height:1.6;color:var(--amber)}
+.today-list{display:grid;gap:1px;margin-top:12px;background:var(--line-2);border-radius:12px;overflow:hidden}
+.today-g{display:flex;align-items:baseline;gap:10px;padding:10px 12px;background:rgba(255,255,255,.02)}
+.today-g b{font-size:12.5px;font-weight:600}
+.today-g em{font-style:normal;font-size:11px;color:var(--ink-3);margin-inline-start:auto}
+.today-p{margin:11px 0 0;font-size:12.5px;line-height:1.7;color:var(--ink-2);max-width:48ch}
+@keyframes todayPulse{
   0%{box-shadow:0 0 0 0 rgba(198,242,78,.55)}
   70%{box-shadow:0 0 0 7px rgba(198,242,78,0)}
   100%{box-shadow:0 0 0 0 rgba(198,242,78,0)}
@@ -655,10 +659,9 @@ a{color:inherit}
 .gp-hint{margin:0;font-size:11.5px;line-height:1.7;color:var(--ink-3)}
 
 @media (max-width:860px){
-  .now{padding:15px 14px 14px;border-radius:16px}
-  .now-h b{font-size:17.5px}
-  .now-h em{width:100%;margin-inline-start:0}
-  .now-n b{font-size:28px}
+  .today{padding:15px 14px 14px;border-radius:16px}
+  .today-h b{font-size:16px}
+  .today-h em{width:100%;margin-inline-start:0}
   .gp-card{padding:12px 14px;gap:10px}
   .gp-acts{gap:3px}
   .gp-form{padding:2px 14px 14px}
