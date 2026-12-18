@@ -155,7 +155,17 @@
         <div class="panel">
           <div class="panel-h">
             <b>المجاميع</b>
-            <span id="gpCount">—</span>
+            <div class="ph-r">
+              <span id="gpCount">—</span>
+              <button class="btn sm ghost" id="gpNew" type="button">+ مجموعة</button>
+            </div>
+          </div>
+          <div class="gp-tools">
+            <label class="gp-search">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"></circle><path d="M16 16l4 4"></path></svg>
+              <input id="gpQ" type="search" placeholder="دوّر باسم المجموعة" autocomplete="off">
+            </label>
+            <div class="gp-filter" id="gpFilter"></div>
           </div>
           <div id="gpList"></div>
         </div>

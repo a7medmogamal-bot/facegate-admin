@@ -873,3 +873,85 @@ tr.is-new{animation:arrive 2.8s var(--ease)}
 .mk-avg{margin:10px 0 0;font-size:11.5px;color:var(--ink-2)}
 .rc-tools{display:flex;align-items:center;gap:8px;flex:0 0 auto}
 .rc-tools .btn{height:30px;border-radius:9px;font-size:11.5px}
+
+/* --- the groups list at scale: search, a day, and one line per group --- */
+.ph-r{display:flex;align-items:center;gap:8px}
+.ph-r .btn{height:28px;border-radius:9px;font-size:11.5px}
+.gp-tools{display:flex;flex-direction:column;gap:8px;padding:0 16px 11px}
+.gp-search{
+  display:flex;align-items:center;gap:8px;height:40px;padding:0 12px;
+  background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);border-radius:11px;
+}
+.gp-search svg{width:15px;height:15px;flex:0 0 auto;color:var(--ink-4)}
+.gp-search input{flex:1;min-width:0;height:100%;background:transparent;border:0;color:var(--ink);font:inherit;font-size:13px}
+.gp-search input:focus{outline:0}
+.gp-search input::placeholder{color:var(--ink-4)}
+.gp-filter{display:flex;gap:5px;overflow-x:auto;scrollbar-width:none;padding-bottom:1px}
+.gp-filter::-webkit-scrollbar{display:none}
+.gp-filter button{
+  font:inherit;font-size:11.5px;padding:6px 11px;border-radius:9px;white-space:nowrap;cursor:pointer;
+  border:1px solid var(--line);background:rgba(255,255,255,.03);color:var(--ink-3);
+}
+.gp-filter button[aria-pressed="true"]{background:var(--lime-dim);border-color:var(--lime-line);color:#E9FFA6;font-weight:600}
+
+#gpList{display:grid;gap:1px;background:var(--line-2)}
+.grow{
+  display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:0 16px;
+  background:var(--panel);border:0;color:inherit;font:inherit;text-align:start;cursor:pointer;
+}
+.grow:hover{background:rgba(255,255,255,.035)}
+.grow:active{background:rgba(198,242,78,.06)}
+.grow-t{flex:0 0 auto;min-width:60px;font-size:12px;color:var(--ink-2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.grow-n{flex:1;min-width:0;font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.grow-n em{margin-inline-start:7px;font-style:normal;font-size:10.5px;font-weight:400;color:var(--ink-4)}
+.grow-c{flex:0 0 auto;display:flex;align-items:baseline;gap:5px;font-size:12px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.grow-c i{font-style:normal;font-size:10px;color:var(--lime)}
+.today-g.today-more{color:var(--ink-3);font-size:11.5px;justify-content:center}
+
+/* --- الحصة المفتوحة: المجموعة اللي بيتاخد غيابها دلوقتي --- */
+.sess{
+  margin:0 0 14px;padding:16px 16px 14px;border-radius:18px;position:relative;overflow:hidden;
+  background:radial-gradient(120% 100% at 100% 0%,rgba(198,242,78,.13),rgba(198,242,78,0) 62%),var(--card);
+  border:1px solid rgba(198,242,78,.26);
+}
+.sess[data-open="0"]{background:var(--card);border-color:var(--line)}
+.sess-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:9px}
+.sess-k{
+  display:inline-flex;align-items:center;gap:6px;font-size:10.5px;font-weight:700;
+  color:var(--lime);background:rgba(198,242,78,.13);border-radius:999px;padding:4px 10px;
+}
+.sess-k i{width:6px;height:6px;border-radius:50%;background:var(--lime);animation:todayPulse 2.1s infinite}
+.sess[data-open="0"] .sess-k{color:var(--ink-3);background:rgba(255,255,255,.06)}
+.sess[data-open="0"] .sess-k i{display:none}
+.sess-h b{font-size:20px;font-weight:700;letter-spacing:-.012em}
+.sess-h em{font-style:normal;font-size:11.5px;color:var(--ink-3);margin-inline-start:auto;font-variant-numeric:tabular-nums}
+.sess-n{display:flex;align-items:baseline;gap:7px;margin-top:13px}
+.sess-n b{font-size:31px;font-weight:700;line-height:.95;letter-spacing:-.025em}
+.sess-n span{font-size:12px;color:var(--ink-2)}
+.sess-bar{height:6px;border-radius:99px;background:rgba(255,255,255,.08);margin-top:10px;overflow:hidden}
+.sess-bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--lime),#E9FFA6);transition:width .5s var(--ease)}
+.sess-end{
+  display:block;width:100%;height:56px;margin-top:14px;border:0;border-radius:14px;cursor:pointer;
+  background:var(--lime);color:#0B0D08;font:inherit;font-size:17px;font-weight:700;letter-spacing:.01em;
+}
+.sess-end:active{transform:translateY(1px)}
+.sess-open{
+  display:block;width:100%;height:50px;margin-top:14px;border-radius:13px;cursor:pointer;
+  background:rgba(198,242,78,.14);border:1px solid var(--lime-line);color:#E9FFA6;
+  font:inherit;font-size:14.5px;font-weight:600;
+}
+.sess-mini{display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap}
+.sess-mini .btn{height:30px;border-radius:9px;font-size:11.5px}
+.sess-hint{font-size:10.5px;color:var(--ink-4);line-height:1.5;flex:1;min-width:140px}
+.sess-p{margin:11px 0 0;font-size:12px;line-height:1.7;color:var(--ink-2);max-width:48ch}
+.sess-undo{
+  margin:12px 0 0;padding:9px 12px;border-radius:11px;font-size:11.5px;color:var(--ink-2);
+  background:rgba(255,255,255,.04);border:1px solid var(--line);display:flex;align-items:center;gap:8px;
+}
+.sess-undo button{
+  font:inherit;font-size:11.5px;font-weight:600;color:var(--lime);background:transparent;
+  border:0;cursor:pointer;text-decoration:underline;
+}
+.move-w{display:grid;gap:6px;margin-top:12px}
+.move-w>span{font-size:11px;color:var(--ink-3)}
+.grid td .d.late{background:rgba(120,190,255,.7);border-color:rgba(120,190,255,.9)}

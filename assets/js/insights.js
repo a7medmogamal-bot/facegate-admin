@@ -264,15 +264,18 @@
     var groupToday = {}, groupEnded = {};
     var nowMin = now.getHours() * 60 + now.getMinutes();
     var todayKey = ymd(now);
+    /* A group's lesson is over when the teacher closed its session, or when the
+       day itself is in the past. Until then a missing student is late, not
+       absent, and nothing counts against him. */
+    var closed = {};
+    if (typeof store.sessionsOn === 'function') {
+      store.sessionsOn(day).forEach(function (x) { if (x.status === 'closed') closed[x.groupId] = 1; });
+    }
     today.forEach(function (g) {
       groupToday[g.id] = 1;
-      /* A student is late, not absent, until his group's start time has gone
-         by. One clock comparison, no window: the group's time is a fact about
-         his evening, not a gate on the door. */
-      var start = /^(\d{1,2}):(\d{2})$/.exec(String(g.time || ''));
-      var at = start ? Number(start[1]) * 60 + Number(start[2]) : 0;
-      groupEnded[g.id] = day < todayKey || (day === todayKey && nowMin >= at);
+      groupEnded[g.id] = !!closed[g.id] || day < todayKey;
     });
+    void nowMin;
 
     var absent = [], away = [], owes = [], call = [], notYet = [];
     var expected = 0;

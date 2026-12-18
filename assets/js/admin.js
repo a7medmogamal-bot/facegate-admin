@@ -45,6 +45,8 @@
   var $ = function (s) { return document.querySelector(s); };
   var $$ = function (s) { return Array.prototype.slice.call(document.querySelectorAll(s)); };
 
+  var YEARS = ['أول إعدادي', 'تاني إعدادي', 'تالت إعدادي',
+               'أول ثانوي', 'تاني ثانوي', 'تالت ثانوي'];
   var MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو',
                 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
   var DAYS = ['سبت', 'حد', 'اتنين', 'تلات', 'أربع', 'خميس', 'جمعة'];
@@ -181,6 +183,14 @@
     var b = e.target.closest('button[data-view]');
     if (b) setView(b.dataset.view);
   });
+
+  var gpQEl = $('#gpQ');
+  if (gpQEl) {
+    gpQEl.addEventListener('input', function (e) {
+      gq = e.target.value.trim().toLowerCase();
+      renderGroups();
+    });
+  }
 
   $('#prevMonth').addEventListener('click', function () { shiftMonth(-1); });
   $('#nextMonth').addEventListener('click', function () { shiftMonth(1); });
@@ -479,7 +489,8 @@
         '</td>' +
         '<td><span class="code">' + esc(s.code) + '</span></td>' +
         '<td class="dim">' + esc((a.groupId && store.groupById(a.groupId) ? store.groupById(a.groupId).name : s.group) || '—') + '</td>' +
-        '<td class="num">' + esc(timeOf(a.at)) + '</td></tr>';
+        '<td class="num">' + esc(timeOf(a.at)) +
+          (a.state === 'late' ? ' <span class="tag warn">متأخر</span>' : '') + '</td></tr>';
     }).join('');
 
     $('#ovToday').innerHTML = rows
@@ -580,7 +591,8 @@
       var state = {};
       store.db.attendance.forEach(function (a) {
         if (a.studentId === s.id && a.day.slice(0, 7) === month) {
-          state[Number(a.day.slice(8))] = a.state === 'excused' ? 'ex' : 'on';
+          state[Number(a.day.slice(8))] = a.state === 'excused' ? 'ex'
+            : a.state === 'late' ? 'late' : 'on';
         }
       });
       var sess = sessionDaysFor(s.id, month);
@@ -678,81 +690,235 @@
     return studentsIn(groupId).filter(function (s) { return !!store.attendanceOn(s.id, day); });
   }
 
-  /* What the page says at the top: which groups meet today and how many of
-     each have come. It is a summary, not a gate — attendance is taken for
-     every student the moment he is recognised, at any hour, so there is
-     nothing here to wait for and nothing to be "current". */
-  function paintToday(now) {
+  /* The one thing on this screen the teacher acts on: whose lesson is open.
+     He opens it when the group starts, presses «انتهى» when it ends, and the
+     next group opens by itself. Closing is what finalises absence for the
+     students who never came; the door never waits for any of it, because a
+     recognised student is marked the moment he is recognised. */
+  var lastClose = null;      // { closedId, groupId, openedId } for the undo
+
+  function groupName(id) {
+    var g = store.groupById(id);
+    return g ? g.name : 'مجموعة محذوفة';
+  }
+
+  function minsOf(v) {
+    var m = /^(\d{1,2}):(\d{2})$/.exec(String(v || ''));
+    return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+  }
+
+  function undoHtml() {
+    if (!lastClose) return '';
+    var closed = store.sessionById(lastClose.closedId);
+    if (!closed || closed.status !== 'closed') return '';
+    if (Date.now() - (closed.closedAt || 0) > 10 * 60000) return '';
+    return '<p class="sess-undo">اتقفلت ' + esc(groupName(closed.groupId)) +
+      ' · <button type="button" data-sess-undo="' + esc(closed.id) + '">رجّعها</button></p>';
+  }
+
+  function paintSession(now) {
     var box = $('#gpToday');
     if (!box) return;
     var today = S.dayKey(now);
-    var meeting = store.groupsMeetingOn(today);
-    var rows = meeting.map(function (g) {
+    var open = store.openSessionNow();
+
+    if (open) {
+      var g = store.groupById(open.groupId);
+      if (!g) { box.innerHTML = ''; return; }
       var here = studentsIn(g.id);
       var came = cameOn(g.id, today);
-      return '<span class="today-g">' +
-        '<b>' + esc(g.name) + '</b>' +
-        '<em>' + esc(clockText(g.time)) + ' · ' + came.length + ' من ' + here.length + ' حضروا</em>' +
-        '</span>';
-    }).join('');
+      var left = Math.max(0, here.length - came.length);
+      var pct = here.length ? Math.round(came.length * 100 / here.length) : 0;
+      box.innerHTML =
+        '<div class="sess" data-open="1">' +
+          '<div class="sess-h"><span class="sess-k"><i></i>مفتوح دلوقتي</span>' +
+            '<b>' + esc(g.name) + '</b>' +
+            '<em>' + esc(clockText(g.time)) + ' · ' + esc(groupDaysText(g)) + '</em></div>' +
+          '<div class="sess-n"><b>' + came.length + '</b>' +
+            '<span>من ' + here.length + ' حضروا' + (left ? ' · ' + left + ' لسه' : ' · الكل جه') + '</span></div>' +
+          '<div class="sess-bar"><i style="width:' + pct + '%"></i></div>' +
+          '<button class="sess-end" type="button" data-sess-end="' + esc(open.id) + '">انتهى</button>' +
+          '<div class="sess-mini">' +
+            '<button class="btn sm ghost" type="button" data-sess-roll="' + esc(g.id) + '">شوف اللي لسه</button>' +
+            '<span class="sess-hint">لما تدوس «انتهى» الغياب بيتقفل على المجموعة دي، واللي بعدها بتفتح لوحدها.</span>' +
+          '</div>' +
+          undoHtml() +
+        '</div>';
+      return;
+    }
+
+    var next = store.nextGroupToOpen(today);
+    var meeting = store.groupsMeetingOn(today);
     box.innerHTML =
-      '<div class="today" data-empty="' + (meeting.length ? '0' : '1') + '">' +
-        '<div class="today-h">' +
-          '<span class="today-k">النهاردة</span>' +
-          '<b>' + esc(now.toLocaleDateString('ar-EG-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long' })) + '</b>' +
-          '<em>' + (meeting.length ? meeting.length + (meeting.length === 1 ? ' مجموعة' : ' مجموعات') : 'مفيش مجموعات النهاردة') + '</em>' +
-        '</div>' +
-        (rows ? '<div class="today-list">' + rows + '</div>' : '') +
-        '<p class="today-p">الحضور بيتسجل لكل طالب أول ما الكاميرا تعرفه، في أي وقت. المجموعة بتنظّم الطلاب وحساباتهم، ومش شرط لحضور حد.</p>' +
+      '<div class="sess" data-open="0">' +
+        '<div class="sess-h"><span class="sess-k">مفيش حصة مفتوحة</span>' +
+          '<b>' + (next ? esc(next.name) : (meeting.length ? 'كل حصص النهاردة اتقفلت' : 'مفيش مجموعات النهاردة')) + '</b>' +
+          '<em>' + (next ? esc(clockText(next.time)) + ' · ' + esc(groupDaysText(next)) : '') + '</em></div>' +
+        (next ? '<button class="sess-open" type="button" data-sess-open="' + esc(next.id) + '">افتح حصة ' + esc(next.name) + '</button>' : '') +
+        '<p class="sess-p">الحضور بيتسجل لكل طالب أول ما الكاميرا تعرفه، في أي وقت. اللي بتعمله هنا إنك تقفل الغياب على المجموعة اللي خلصت.</p>' +
+        undoHtml() +
       '</div>';
   }
 
-  function groupCard(g, today) {
+  /* Closing a session and opening the next one is one action, because that is
+     what happens in the room: the group leaves, the next one sits down. */
+  function endSession(id, by) {
+    var x = store.sessionById(id);
+    if (!x) return null;
+    var g = store.groupById(x.groupId);
+    var after = g ? minsOf(g.time) : null;
+    store.closeSession(id, by);
+    var next = store.nextGroupToOpen(x.day, after);
+    var opened = next ? store.openSession(next.id, x.day) : null;
+    lastClose = { closedId: id, groupId: x.groupId, openedId: opened ? opened.id : null };
+    return { closed: x, next: next, opened: opened };
+  }
+
+  /* If he forgets, the lesson closes itself a while after the group's time and
+     the next one opens: the centre never stops because nobody pressed a button.
+     Ninety minutes is the length the rest of the app already assumes. */
+  var LESSON_MINUTES = 90;
+
+  function autoClose() {
+    var open = store.openSessionNow();
+    if (!open) return;
+    var g = store.groupById(open.groupId);
+    if (!g) return;
+    var start = minsOf(g.time);
+    if (start == null) return;
+    var now = new Date();
+    var nowMin = now.getHours() * 60 + now.getMinutes();
+    var overdue = open.day < S.dayKey(now) || (open.day === S.dayKey(now) && nowMin >= start + LESSON_MINUTES);
+    if (!overdue) return;
+    var res = endSession(open.id, 'auto');
+    if (res && res.next) toast('اتقفلت ' + groupName(res.closed.groupId) + ' لوحدها · فتحت ' + res.next.name);
+    else if (res) toast('اتقفلت ' + groupName(res.closed.groupId) + ' لوحدها');
+    render();
+  }
+
+  /* One line per group.  /* One line per group. A centre with thirty of them cannot scroll a page of
+     cards, so the row carries the three things that identify a group - time,
+     name, days - and nothing else. Tapping it opens the group with its actions,
+     which is why no row spends its width on two icons. */
+  function groupRow(g, today) {
     var here = studentsIn(g.id);
     var came = cameOn(g.id, today);
     var meetsToday = store.groupsMeetingOn(today).some(function (x) { return x.id === g.id; });
-    return '<article class="gp-card">' +
-      '<div class="gp-time"><b>' + esc(clockText(g.time).replace(/\s?[صم]$/, '')) + '</b>' +
-        '<em>' + esc((clockText(g.time).match(/[صم]$/) || [''])[0]) + '</em></div>' +
-      '<div class="gp-main">' +
-        '<b>' + esc(g.name) + '</b>' +
-        '<span class="gp-days">' + esc(groupDaysText(g)) + '</span>' +
-        '<span class="gp-meta">' + here.length + ' طالب' +
-          (meetsToday ? ' · ' + came.length + ' حضروا النهاردة' : '') + '</span>' +
-      '</div>' +
-      '<div class="gp-acts">' +
-        '<button class="gp-i" type="button" data-gpedit="' + esc(g.id) + '" aria-label="تعديل">' +
-          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 20h4L19 9l-4-4L4 16z"></path></svg>' +
-        '</button>' +
-        '<button class="gp-i" type="button" data-gpdel="' + esc(g.id) + '" aria-label="حذف">' +
-          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"></path></svg>' +
-        '</button>' +
-      '</div>' +
-      '</article>';
+    return '<button class="grow" type="button" data-gopen="' + esc(g.id) + '">' +
+      '<span class="grow-t">' + esc(clockText(g.time)) + '</span>' +
+      '<span class="grow-n">' + esc(g.name) +
+        '<em>' + esc(groupDaysText(g)) + '</em></span>' +
+      '<span class="grow-c">' + here.length +
+        (meetsToday ? '<i>' + came.length + ' اليوم</i>' : '') + '</span>' +
+      '</button>';
   }
 
-  function paintGroups(now) {
-    var today = S.dayKey(now);
-    var groups = store.listGroups();
-    $('#gpCount').textContent = groups.length
-      ? groups.length + (groups.length === 1 ? ' مجموعة' : ' مجموعات') : 'لسه مفيش مجموعات';
+  var gq = '';             // the name search
+  var gday = '';           // '' = every day, otherwise a getDay() number
 
-    // The ones meeting today first, then the rest, then by time.
-    var meetings = store.groupsMeetingOn(today).map(function (g) { return g.id; });
-    var order = function (g) { return meetings.indexOf(g.id) >= 0 ? 0 : 1; };
-    var list = groups.slice().sort(function (x, y) {
-      var d = order(x) - order(y);
-      if (d) return d;
+  function renderFilter() {
+    var box = $('#gpFilter');
+    if (!box) return;
+    var chips = [{ v: '', label: 'الكل' }].concat(WEEK_FULL.map(function (n, i) {
+      return { v: String((i + 6) % 7), label: n };
+    }));
+    box.innerHTML = chips.map(function (c) {
+      return '<button type="button" data-gday="' + c.v + '" aria-pressed="' +
+        (String(gday) === c.v ? 'true' : 'false') + '">' + c.label + '</button>';
+    }).join('');
+  }
+
+  /* The list a teacher with many groups needs: narrowed by a day and by a name,
+     and always in clock order rather than in the order the groups were made. */
+  function filteredGroups() {
+    var list = store.listGroups();
+    if (gday !== '') {
+      list = list.filter(function (g) { return (g.days || []).indexOf(Number(gday)) >= 0; });
+    }
+    if (gq) list = list.filter(function (g) { return g.name.toLowerCase().indexOf(gq) >= 0; });
+    return list.sort(function (x, y) {
       var tx = /^(\d{1,2}):(\d{2})$/.exec(String(x.time || ''));
       var ty = /^(\d{1,2}):(\d{2})$/.exec(String(y.time || ''));
       var mx = tx ? Number(tx[1]) * 60 + Number(tx[2]) : 9999;
       var my = ty ? Number(ty[1]) * 60 + Number(ty[2]) : 9999;
-      return mx - my;
+      return (mx - my) || String(x.name).localeCompare(String(y.name), 'ar');
     });
+  }
+
+  function paintGroups(now) {
+    var today = S.dayKey(now);
+    var all = store.listGroups();
+    var list = filteredGroups();
+    $('#gpCount').textContent = !all.length
+      ? 'لسه مفيش مجموعات'
+      : (list.length === all.length ? all.length + ' مجموعة' : list.length + ' من ' + all.length);
+    renderFilter();
 
     $('#gpList').innerHTML = list.length
-      ? list.map(function (g) { return groupCard(g, today); }).join('')
-      : '<p class="empty">لسه مفيش مجموعات. اكتب اسم المجموعة وميعادها وأيامها تحت، وهتبقى هي اللي بتاخد الحضور.</p>';
+      ? list.map(function (g) { return groupRow(g, today); }).join('')
+      : '<p class="empty">' + (all.length
+          ? 'مفيش مجموعة بالاسم أو اليوم ده.'
+          : 'لسه مفيش مجموعات. اكتب اسم المجموعة وميعادها وأيامها تحت.') + '</p>';
+  }
+
+  /* The group's own sheet: what it is, who is in it, and the three things the
+     teacher does with it. One tap from the row, nothing on the row. */
+  function openGroupSheet(groupId) {
+    var g = store.groupById(groupId);
+    if (!g) return;
+    var today = S.dayKey();
+    var here = studentsIn(g.id);
+    var came = cameOn(g.id, today);
+    $('#sheet').innerHTML =
+      '<div class="sheet-h"><div><h2>' + esc(g.name) + '</h2>' +
+        '<p class="sub">' + esc(groupDaysText(g)) + ' · ' + esc(clockText(g.time)) + '</p></div>' +
+        '<button class="x" id="sheetClose" type="button" aria-label="إغلاق">✕</button></div>' +
+      '<div class="rows">' +
+        '<div class="row"><span class="k">الطلاب</span><span class="v">' + here.length + ' طالب</span></div>' +
+        '<div class="row"><span class="k">حضروا النهاردة</span><span class="v">' + came.length + ' من ' + here.length + '</span></div>' +
+        '<div class="row"><span class="k">الأيام</span><span class="v">' + esc(groupDaysText(g)) + '</span></div>' +
+        '<div class="row"><span class="k">الميعاد</span><span class="v">' + esc(clockText(g.time)) + '</span></div>' +
+      '</div>' +
+      '<div class="sheet-actions">' +
+        '<button class="btn" id="gRoll" type="button">حضور النهاردة</button>' +
+        '<button class="btn" id="gEdit" type="button">تعديل المجموعة</button>' +
+        '<button class="btn danger" id="gDel" type="button">حذف المجموعة</button>' +
+      '</div>';
+    lastOpenAt = Date.now();
+    sheetWrap.hidden = false;
+    $('#sheetClose').addEventListener('click', closeSheet);
+    $('#gRoll').addEventListener('click', function () { closeSheet(); openGroupRoll(g.id); });
+    $('#gEdit').addEventListener('click', function () {
+      closeSheet();
+      $('#gpId').value = g.id;
+      $('#gpName').value = g.name;
+      setGroupTime(g.time);
+      $('#gpFormTitle').textContent = 'تعديل ' + g.name;
+      $$('#gpDays button').forEach(function (b) {
+        b.setAttribute('aria-pressed', (g.days || []).indexOf(Number(b.dataset.gpday)) >= 0 ? 'true' : 'false');
+      });
+      var panel = $('#gpFormPanel');
+      if (panel && panel.scrollIntoView) panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      var nm = $('#gpName');
+      if (nm) nm.focus();
+    });
+    $('#gDel').addEventListener('click', function () {
+      closeSheet();
+      askConfirm({
+        title: 'حذف مجموعة ' + g.name,
+        sub: 'المجموعة هتتشال، والطلاب بيرجعوا من غير مجموعة.',
+        rows: [{ k: 'المجموعة', from: g.name },
+          { k: 'طلابها', from: here.length ? here.length + ' طالب' : 'مفيش طلاب' }],
+        ok: 'أيوه، احذفها',
+        tone: 'danger',
+        run: function () {
+          store.removeGroup(g.id);
+          if ($('#gpId').value === g.id) clearGroupForm();
+          toast('المجموعة اتشالت');
+          render();
+        }
+      });
+    });
   }
 
   var gpTimePicker = null;
@@ -804,7 +970,7 @@
 
   function renderGroups() {
     var now = new Date();
-    paintToday(now);
+    paintSession(now);
     paintGroups(now);
     paintGroupForm();
   }
@@ -1408,6 +1574,7 @@
         '<div class="row"><span class="k">تليفون الطالب</span><span class="v">' + esc(s.phone || '—') + '</span></div>' +
         '<div class="row"><span class="k">تليفون ولي الأمر</span><span class="v">' + esc(s.parentPhone || '—') + '</span></div>' +
         '<div class="row"><span class="k">مكان الإقامة</span><span class="v rtl">' + esc(s.address || '—') + '</span></div>' +
+        '<div class="row"><span class="k">السنة الدراسية</span><span class="v">' + esc(s.year || 'مش محددة') + '</span></div>' +
         '<div class="row"><span class="k">الشهرية</span><span class="v">' + esc(money(s.fee && s.fee.amount)) + '</span></div>' +
         '<div class="row"><span class="k">شهر ' + esc(monthLabel(month)) + '</span><span class="v">' +
           (store.paid(s.id, month) ? '<span class="tag ok">مدفوع</span>' : '<span class="tag warn">مش مدفوع</span>') + '</span></div>' +
@@ -1437,10 +1604,12 @@
       '</div>' +
       '<div class="cal-leg"><span><i style="background:rgba(198,242,78,.5)"></i>حاضر</span>' +
       '<span><i style="background:rgba(255,196,110,.6)"></i>بعذر</span>' +
+      '<span><i style="background:rgba(120,190,255,.7)"></i>متأخر</span>' +
       '<span><i style="background:rgba(255,122,107,.6)"></i>غايب</span></div>' +
 
       '<div class="sheet-actions">' +
         '<button class="btn" id="editStudent" type="button">تعديل البيانات</button>' +
+        '<div class="move-w"><span>المجموعة</span><div id="moveHost"></div></div>' +
         (wa ? '<a class="btn wa" href="' + esc(wa) + '" target="_blank" rel="noopener">واتساب ولي الأمر</a>' : '') +
         '<button class="btn" id="cardStudent" type="button">بطاقة الطالب</button>' +
         '<button class="btn" id="exportStudent" type="button" data-export-student="' + esc(s.id) + '">تصدير حضوره</button>' +
@@ -1451,6 +1620,28 @@
     sheetWrap.hidden = false;
 
     $('#sheetClose').addEventListener('click', closeSheet);
+    /* Moving him is one tap here, and it does not rewrite his history: every
+       mark already carries the group it was taken under. */
+    if (window.FaceGatePicker) {
+      var groups = store.listGroups();
+      window.FaceGatePicker.mount('#moveHost', {
+        id: 'moveGroup',
+        title: 'انقله لمجموعة',
+        value: s.groupId || '',
+        placeholder: 'من غير مجموعة',
+        empty: 'مفيش مجموعات لسه.',
+        options: [{ value: '', label: 'من غير مجموعة' }].concat(groups.map(function (g) {
+          return { value: g.id, label: g.name, note: groupDaysText(g) + ' · ' + clockText(g.time) };
+        })),
+        onChange: function (v) {
+          store.moveStudent(s.id, v || null);
+          toast('اتنقل ' + s.name + ' لـ ' + (v ? groupName(v) : 'من غير مجموعة'));
+          openStudent(s.id);
+          render();
+        }
+      });
+    }
+
     $('#editStudent').addEventListener('click', function () { closeSheet(); openModal(s.id); });
     $('#cardStudent').addEventListener('click', function () { openCard(s.id); });
     $('#delStudent').addEventListener('click', function () {
@@ -1567,6 +1758,7 @@
           '<input id="fName" value="' + esc(s ? s.name : '') + '" placeholder="اسم الطالب" autocomplete="off"></div>' +
         '<div class="f"><label for="fGroup">المجموعة</label>' +
           groupSelect(s) + '</div>' +
+        '<div class="f"><label>السنة الدراسية</label><div id="fYearHost"></div></div>' +
         '<div class="f"><label for="fFee">الشهرية (جنيه)</label>' +
           '<input id="fFee" inputmode="numeric" value="' + esc(s && s.fee && s.fee.amount != null ? s.fee.amount : '') + '" placeholder="مثال: 350"></div>' +
         '<div class="f"><label for="fPhone">تليفون الطالب</label>' +
@@ -1598,6 +1790,18 @@
 
     /* Every choice in this sheet is ours: no native select anywhere. */
     mountGroupPicker(s);
+    if (window.FaceGatePicker) {
+      window.FaceGatePicker.mount('#fYearHost', {
+        id: 'fYear',
+        title: 'السنة الدراسية',
+        value: (s && s.year) || '',
+        placeholder: 'اختار السنة',
+        empty: 'اختار السنة الدراسية',
+        options: [{ value: '', label: 'مش محددة' }].concat(YEARS.map(function (y) {
+          return { value: y, label: y };
+        }))
+      });
+    }
     if (window.FaceGatePicker) {
       var curRel = s && s.consent ? (s.consent.relation || '') : '';
       window.FaceGatePicker.mount('#fRelHost', {
@@ -1684,6 +1888,9 @@
       return rows;
     }
     if (s.name !== data.name) rows.push({ k: 'الاسم', from: s.name, to: data.name });
+    if ((s.year || '') !== (data.year || '')) {
+      rows.push({ k: 'السنة الدراسية', from: s.year || 'مش محددة', to: data.year || 'مش محددة' });
+    }
     if ((s.group || '') !== (data.group || '')) {
       rows.push({ k: 'المجموعة', from: s.group || 'من غير مجموعة', to: data.group || 'من غير مجموعة' });
     }
@@ -1732,6 +1939,7 @@
       name: name,
       groupId: grp ? grp.id : null,
       group: grp ? grp.name : '',
+      year: $('#fYear') ? ($('#fYear').value || null) : null,
       phone: $('#fPhone').value.trim(),
       parentPhone: $('#fParent').value.trim(),
       address: $('#fAddr').value.trim(),
@@ -1864,6 +2072,87 @@
         : next === 'excused' ? 'بعذر: ' + (who ? who.name : '')
         : 'اتشال التسجيل');
       render();
+      return;
+    }
+
+    var sOpen = t.closest('[data-sess-open]');
+    if (sOpen) {
+      e.stopPropagation();
+      store.openSession(sOpen.dataset.sessOpen);
+      toast('الحصة مفتوحة');
+      render();
+      return;
+    }
+
+    var sEnd = t.closest('[data-sess-end]');
+    if (sEnd) {
+      e.stopPropagation();
+      var sx = store.sessionById(sEnd.dataset.sessEnd);
+      if (!sx) return;
+      var sg = store.groupById(sx.groupId);
+      var sHere = studentsIn(sx.groupId);
+      var sCame = cameOn(sx.groupId, S.dayKey());
+      askConfirm({
+        title: 'انتهت حصة ' + (sg ? sg.name : ''),
+        sub: 'هيتقفل غياب المجموعة دي، واللي بعدها هتفتح لوحدها.',
+        rows: [
+          { k: 'المجموعة', from: sg ? sg.name : '' },
+          { k: 'حضروا', from: sCame.length + ' من ' + sHere.length },
+          { k: 'هيتحسبوا غايبين', from: String(Math.max(0, sHere.length - sCame.length)) }
+        ],
+        ok: 'أيوه، انتهت',
+        run: function () {
+          var res = endSession(sx.id, 'teacher');
+          if (res && res.next) toast('اتقفلت ' + groupName(sx.groupId) + ' · فتحت ' + res.next.name);
+          else toast('اتقفلت ' + groupName(sx.groupId));
+          render();
+        }
+      });
+      return;
+    }
+
+    var sUndo = t.closest('[data-sess-undo]');
+    if (sUndo) {
+      e.stopPropagation();
+      var closed = store.sessionById(sUndo.dataset.sessUndo);
+      if (lastClose && lastClose.openedId) store.closeSession(lastClose.openedId, 'undo');
+      if (closed) store.openSession(closed.groupId, closed.day);
+      lastClose = null;
+      toast('رجّعتها مفتوحة');
+      render();
+      return;
+    }
+
+    var sRoll = t.closest('[data-sess-roll]');
+    if (sRoll) {
+      e.stopPropagation();
+      openGroupRoll(sRoll.dataset.sessRoll);
+      return;
+    }
+
+    var gopen = t.closest('[data-gopen]');
+    if (gopen) {
+      e.stopPropagation();
+      openGroupSheet(gopen.dataset.gopen);
+      return;
+    }
+
+    var gdayBtn = t.closest('[data-gday]');
+    if (gdayBtn) {
+      e.stopPropagation();
+      gday = gdayBtn.dataset.gday;
+      renderGroups();
+      return;
+    }
+
+    var gpNew = t.closest('#gpNew');
+    if (gpNew) {
+      e.stopPropagation();
+      clearGroupForm();
+      var panel0 = $('#gpFormPanel');
+      if (panel0 && panel0.scrollIntoView) panel0.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      var nm0 = $('#gpName');
+      if (nm0) nm0.focus();
       return;
     }
 
@@ -2174,7 +2463,7 @@
         var meets = g && (g.days || []).indexOf(day.getDay()) >= 0;
         if (rec) {
           rows.push([s.name, s.code, (g && g.name) || s.group || '',
-            key, rec.state === 'excused' ? 'بعذر' : 'حاضر',
+            key, rec.state === 'excused' ? 'بعذر' : rec.state === 'late' ? 'متأخر' : 'حاضر',
             timeOf(rec.at), rec.via === 'face' ? 'الكاميرا' : rec.via === 'teacher' ? 'المستر' : (rec.via || '')]);
         } else if (meets && key <= S.dayKey()) {
           rows.push([s.name, s.code, (g && g.name) || s.group || '', key, 'غايب', '', '']);
@@ -2401,6 +2690,8 @@
        student being marked and a teacher seeing that he was: without it the
        dashboard only learns about the door when somebody reloads it. */
     setInterval(function () { if (sync && sync.live) sync.live(onLive); }, 3000);
+    /* A lesson nobody closed closes itself, so the centre never stops. */
+    setInterval(autoClose, 30000);
     /* The watch only asks for the last minute and a half, so a tab that was in
        the background (a phone in a pocket) catches up properly when it comes
        back instead of waiting for the next arrival to bring the rest with it. */
